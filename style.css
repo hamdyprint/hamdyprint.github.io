@@ -220,6 +220,8 @@ main{flex:1;padding:8px 20px 24px}
   -webkit-backdrop-filter:blur(10px);box-shadow:0 6px 18px -10px rgba(0,0,0,.7)}
 .reels-fill svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .reels.bare .reels-fill{opacity:0;pointer-events:none}
+/* full screen: the photo covers the whole screen, no black anywhere */
+.reels.bare .reel img,.reels.bare .reel video{object-fit:cover}
 .reels-fill{transition:opacity .22s ease}
 .reels-edge{position:absolute;left:0;top:0;bottom:0;width:34px;z-index:65;touch-action:none;background:transparent}
 .reels-edge.right{left:auto;right:0}
