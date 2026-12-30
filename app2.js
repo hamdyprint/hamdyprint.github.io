@@ -237,19 +237,17 @@ function openReels(list, startId){
     feed.appendChild(sec);
   });
   reelIdx = Math.max(0, list.findIndex(x => x.id === startId));
-  vDrag = 0; hDrag = 0; zoomed = false; lastTapAt = 0;
+  vDrag = 0; hDrag = 0; zoomed = false; zoomScale = 1; panX = 0; panY = 0; lastTapAt = 0;
   $('reelsView').classList.remove('hidden');
   paintViewer(false);
   bindViewer();
 }
 
 /* ---------- viewer: one simple model, no fighting gestures ----------
-   up / down  -> change photo (vertical slide)
-   left / right -> leave the photos
-   double tap -> zoom in, double tap again -> back to whole
-   everything else is untouched                                                     */
+   normal size: up / down change photo, left / right leave the photos, double tap zooms
+   zoomed:      one finger drags the photo anywhere, and nothing else happens       */
 
-let vDrag = 0, hDrag = 0, zoomed = false, lastTapAt = 0;
+let vDrag = 0, hDrag = 0, zoomed = false, zoomScale = 1, panX = 0, panY = 0, lastTapAt = 0;
 
 function paintViewer(animate){
   const feed = $('reelsFeed');
@@ -258,22 +256,46 @@ function paintViewer(animate){
   feed.querySelectorAll('video').forEach((v, i) => { if (i !== reelIdx) v.pause(); });
 }
 
+function currentPhoto(){
+  const sec = $('reelsFeed').querySelectorAll('.reel')[reelIdx];
+  return sec ? sec.querySelector('img') : null;
+}
+
+/* how far the photo may be pushed before its own edge would leave the screen */
+function panLimits(){
+  const el = currentPhoto();
+  if (!el) return { mx: 0, my: 0 };
+  const sec = el.parentElement;
+  const bw = sec.clientWidth, bh = sec.clientHeight;
+  const ar = (el.naturalWidth && el.naturalHeight) ? (el.naturalWidth / el.naturalHeight) : (bw / bh);
+  let w0 = bw, h0 = bw / ar;
+  if (h0 > bh) { h0 = bh; w0 = bh * ar; }
+  return { mx: Math.max(0, (w0 * zoomScale - bw) / 2), my: Math.max(0, (h0 * zoomScale - bh) / 2) };
+}
+
+function paintZoom(){
+  const el = currentPhoto();
+  if (!el) return;
+  el.style.transformOrigin = 'center center';
+  el.style.transform = 'translate(' + panX + 'px, ' + panY + 'px) scale(' + zoomScale + ')';
+}
+
+function viewerZoom(on){
+  zoomScale = on ? 2.2 : 1;
+  panX = 0; panY = 0;
+  zoomed = !!on;
+  const el = currentPhoto();
+  if (!el) return;
+  el.style.transition = 'transform .22s ease';
+  paintZoom();
+  setTimeout(() => { if (el) el.style.transition = 'none'; }, 240);
+}
+
 function viewerGoTo(i){
   const n = reelList.length;
   reelIdx = Math.min(n - 1, Math.max(0, i));
   vDrag = 0; hDrag = 0;
   paintViewer(true);
-}
-
-function viewerZoom(on){
-  const sec = $('reelsFeed').querySelectorAll('.reel')[reelIdx];
-  if (!sec) return;
-  const el = sec.querySelector('img');
-  if (!el) return;
-  zoomed = !!on;
-  el.style.transition = 'transform .22s ease';
-  el.style.transformOrigin = 'center center';
-  el.style.transform = on ? 'scale(2.2)' : 'scale(1)';
 }
 
 function viewerExit(dir){
@@ -294,17 +316,28 @@ function bindViewer(){
   feed.dataset.v = '1';
   const view = $('reelsView');
   const FLIP = 40, EXIT = 45;
-  let sx = 0, sy = 0, dx = 0, dy = 0, down = false, t0 = 0;
+  let sx = 0, sy = 0, dx = 0, dy = 0, down = false, t0 = 0, startPanX = 0, startPanY = 0;
 
   feed.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     down = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0; t0 = Date.now();
-    feed.style.transition = 'none';
+    startPanX = panX; startPanY = panY;
+    if (!zoomed) feed.style.transition = 'none';
   });
 
   feed.addEventListener('pointermove', (e) => {
     if (!down) return;
     dx = e.clientX - sx; dy = e.clientY - sy;
+
+    if (zoomed) {
+      /* zoomed: the finger moves the photo itself, in every direction */
+      const lim = panLimits();
+      panX = Math.max(-lim.mx, Math.min(lim.mx, startPanX + dx));
+      panY = Math.max(-lim.my, Math.min(lim.my, startPanY + dy));
+      paintZoom();
+      return;
+    }
+
     if (Math.abs(dx) > Math.abs(dy)) {
       /* sideways: the viewer follows the finger on its way out */
       hDrag = dx; vDrag = 0;
@@ -329,9 +362,13 @@ function bindViewer(){
       const now = Date.now();
       if (now - lastTapAt < 320) { viewerZoom(!zoomed); lastTapAt = 0; }
       else { lastTapAt = now; }
-      vDrag = 0; hDrag = 0; paintViewer(true);
+      vDrag = 0; hDrag = 0;
+      if (!zoomed) paintViewer(true);
       return;
     }
+
+    /* zoomed in: dragging only ever moves the photo, it never flips or leaves */
+    if (zoomed) return;
 
     /* sideways: either direction leaves the photos */
     if (!cancelled && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= EXIT) {
@@ -356,8 +393,8 @@ function bindViewer(){
 
 function closeReels(){
   document.querySelectorAll('#reelsFeed video').forEach(v => v.pause());
-  document.querySelectorAll('#reelsFeed img').forEach(i => { i.style.transform = 'scale(1)'; });
-  zoomed = false; vDrag = 0; hDrag = 0;
+  document.querySelectorAll('#reelsFeed img').forEach(i => { i.style.transform = 'scale(1)'; i.style.transition = 'none'; });
+  zoomed = false; zoomScale = 1; panX = 0; panY = 0; vDrag = 0; hDrag = 0;
   $('reelsView').style.background = '';
   $('reelsView').classList.add('hidden');
 }
