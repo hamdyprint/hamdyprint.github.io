@@ -214,15 +214,6 @@ main{flex:1;padding:8px 20px 24px}
 .reel{position:relative;flex:0 0 100%;width:100%;height:100dvh;display:flex;align-items:center;
   justify-content:center;background:#000;overflow:hidden}
 .reel img,.reel video{width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;display:block}
-.reels-fill{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:50%;transform:translateX(-50%);
-  z-index:66;width:44px;height:44px;border-radius:50%;border:0;padding:0;display:flex;align-items:center;
-  justify-content:center;background:rgba(18,12,10,.46);color:#fff;backdrop-filter:blur(10px);
-  -webkit-backdrop-filter:blur(10px);box-shadow:0 6px 18px -10px rgba(0,0,0,.7)}
-.reels-fill svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.reels.bare .reels-fill{opacity:0;pointer-events:none}
-/* full screen: the photo covers the whole screen, no black anywhere */
-.reels.bare .reel img,.reels.bare .reel video{object-fit:cover}
-.reels-fill{transition:opacity .22s ease}
 .reels-edge{position:absolute;left:0;top:0;bottom:0;width:34px;z-index:65;touch-action:none;background:transparent}
 .reels-edge.right{left:auto;right:0}
 .reels .reels-close,.reels .reels-counter{display:none}
