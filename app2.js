@@ -240,7 +240,7 @@ function openReels(list, startId){
   $('reelsView').classList.remove('hidden');
   place(false);
   bindViewerGestures();
-  applyViewerFill();
+  setBare(false);
 }
 
 /* the photos sit in one vertical column: changing photo slides up and down, never sideways */
@@ -260,39 +260,47 @@ function bindViewerGestures(){
   if (feed.dataset.g) return;
   feed.dataset.g = '1';
   const view = $('reelsView');
-  const EDGE = 40, FLIP = 55, EXIT = 90;
-  let sx = 0, sy = 0, dx = 0, dy = 0, active = false, fromLeft = false;
+  const FLIP = 40, EXIT = 55;
+  let sx = 0, sy = 0, dx = 0, dy = 0, active = false, downAt = 0;
   feed.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    active = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0;
-    fromLeft = sx <= EDGE;
+    active = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0; downAt = Date.now();
     feed.style.transition = 'none';
   });
   feed.addEventListener('pointermove', (e) => {
     if (!active) return;
     dx = e.clientX - sx; dy = e.clientY - sy;
-    if (fromLeft && dx > 0) {
-      /* pulling from the left edge drags the whole viewer aside */
-      const d = Math.abs(dx);
-      view.style.background = 'rgba(0,0,0,' + Math.max(.05, 1 - d / 520) + ')';
-      place(false, dx, 0);
+    if (Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) {
+        /* pulling left: the whole viewer follows his finger on its way out */
+        const d = Math.abs(dx);
+        view.style.background = 'rgba(0,0,0,' + Math.max(.05, 1 - d / 420) + ')';
+        place(false, dx, 0);
+      } else {
+        place(false, 0, 0);
+      }
     } else {
-      /* everywhere else only the vertical axis ever moves */
-      place(false, 0, Math.abs(dx) > Math.abs(dy) ? 0 : dy);
+      /* up and down: the photos follow his finger */
+      place(false, 0, dy);
     }
   });
   const end = () => {
     if (!active) return;
     active = false;
     view.style.background = '';
-    if (fromLeft && dx > EXIT) { exitReelsAnimated(); return; }
-    /* sideways: a swipe to the left closes, a swipe to the right does nothing */
-    if (Math.abs(dx) > Math.abs(dy)) {
-      if (dx <= -EXIT) { closeReels(); return; }
+    /* a tap on the photo brings the icon back */
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - downAt < 450) {
+      setBare(false);
       place(true);
       return;
     }
-    /* up and down slide the photos */
+    /* sideways: a swipe to the left leaves the photos, a swipe to the right does nothing */
+    if (Math.abs(dx) > Math.abs(dy)) {
+      if (dx <= -EXIT) { exitReelsAnimated(); return; }
+      place(true);
+      return;
+    }
+    /* up and down change the photo */
     if (dy <= -FLIP) goTo(reelIdx + 1);
     else if (dy >= FLIP) goTo(reelIdx - 1);
     else place(true);
@@ -301,21 +309,18 @@ function bindViewerGestures(){
   feed.addEventListener('pointercancel', end);
 }
 
-/* he chooses, with the icon at the top, whether the photo fills the screen or shows whole */
-async function applyViewerFill(){
-  let on = false;
-  try { on = (await metaGet('viewerFill', '0')) === '1'; } catch (e) { on = false; }
-  $('reelsView').classList.toggle('fill', on);
-  const b = $('reelsFillBtn');
-  if (b) b.classList.toggle('on', on);
+/* the icon at the top: full screen means the photo and nothing else on the screen */
+function setBare(on){
+  $('reelsView').classList.toggle('bare', !!on);
 }
 
-/* leaving from the left edge: the whole viewer slides away, then closes */
+/* leaving: the whole viewer slides out to the left, then closes */
 function exitReelsAnimated(){
   const feed = $('reelsFeed');
   const view = $('reelsView');
+  const w = Math.max(window.innerWidth, 320);
   feed.style.transition = 'transform .26s cubic-bezier(.32,.72,.32,1)';
-  feed.style.transform = 'translate3d(calc(0% + ' + Math.max(window.innerWidth, 320) + 'px), calc(' + (-reelIdx * 100) + '% + 0px), 0)';
+  feed.style.transform = 'translate3d(calc(0% - ' + w + 'px), calc(' + (-reelIdx * 100) + '% + 0px), 0)';
   view.style.background = 'rgba(0,0,0,0)';
   setTimeout(() => {
     closeReels();
@@ -645,11 +650,7 @@ function wire(){
   $('photoInput').onchange = (e) => { const f = e.target.files; if (f && f.length) importPhotos(f); e.target.value = ''; };
   $('videoInput').onchange = (e) => { const f = e.target.files; if (f && f.length) importVideos(f); e.target.value = ''; };
   $('reelsBtn').onclick = () => openReels(listForView(), null);
-  $('reelsFillBtn').onclick = async () => {
-    const on = $('reelsView').classList.contains('fill');
-    await metaSet('viewerFill', on ? '0' : '1');
-    applyViewerFill();
-  };
+  $('reelsFillBtn').onclick = () => setBare(true);
   $('newFolderBtn').onclick = newFolder;
 
   $('themeBtn').onclick = async () => {
