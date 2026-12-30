@@ -242,11 +242,11 @@ function openReels(list, startId){
   bindViewerGestures();
 }
 
-/* the feed is one long row; moving to a photo is a transform, so both axes can flip */
+/* the photos sit in one vertical column: changing photo slides up and down, never sideways */
 function place(animate, extraX, extraY){
   const feed = $('reelsFeed');
   feed.style.transition = animate ? 'transform .3s cubic-bezier(.22,.61,.36,1)' : 'none';
-  feed.style.transform = 'translate3d(calc(' + (-reelIdx * 100) + '% + ' + (extraX || 0) + 'px), ' + (extraY || 0) + 'px, 0)';
+  feed.style.transform = 'translate3d(0, calc(' + (-reelIdx * 100) + '% + ' + (extraY || 0) + 'px), 0)';
   feed.querySelectorAll('video').forEach((v, i) => { if (i !== reelIdx) v.pause(); });
 }
 function goTo(i){
@@ -271,33 +271,21 @@ function bindViewerGestures(){
   feed.addEventListener('pointermove', (e) => {
     if (!active) return;
     dx = e.clientX - sx; dy = e.clientY - sy;
-    const exiting = (fromLeft && dx > 0) || (fromRight && dx < 0);
     const horizontal = Math.abs(dx) > Math.abs(dy);
-    if (exiting || (horizontal && dx < 0)) {
-      /* swiping left closes the viewer; the photo follows the finger */
-      const d = Math.abs(dx);
-      view.style.background = 'rgba(0,0,0,' + Math.max(.05, 1 - d / 520) + ')';
-      place(false, dx, 0);
-    } else if (horizontal) {
-      /* swiping right does nothing at all: no movement */
-      place(false, 0, 0);
-    } else {
-      place(false, dx, dy);
-    }
+    /* nothing ever moves sideways: a sideways drag leaves the photo exactly where it is */
+    place(false, 0, horizontal ? 0 : dy);
   });
   const end = () => {
     if (!active) return;
     active = false;
     view.style.background = '';
-    if (fromLeft && dx > EXIT) { closeReels(); return; }
-    if (fromRight && dx < -EXIT) { closeReels(); return; }
-    /* horizontal swipe: left closes the viewer, right does nothing */
+    /* sideways: a swipe to the left closes the viewer, a swipe to the right does nothing */
     if (Math.abs(dx) > Math.abs(dy)) {
       if (dx <= -EXIT) { closeReels(); return; }
       place(true);
       return;
     }
-    /* flipping is up and down only */
+    /* up and down slide the photos */
     if (dy <= -FLIP) goTo(reelIdx + 1);
     else if (dy >= FLIP) goTo(reelIdx - 1);
     else place(true);
