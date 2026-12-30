@@ -240,13 +240,14 @@ function openReels(list, startId){
   $('reelsView').classList.remove('hidden');
   place(false);
   bindViewerGestures();
+  applyViewerFill();
 }
 
 /* the photos sit in one vertical column: changing photo slides up and down, never sideways */
 function place(animate, extraX, extraY){
   const feed = $('reelsFeed');
   feed.style.transition = animate ? 'transform .3s cubic-bezier(.22,.61,.36,1)' : 'none';
-  feed.style.transform = 'translate3d(0, calc(' + (-reelIdx * 100) + '% + ' + (extraY || 0) + 'px), 0)';
+  feed.style.transform = 'translate3d(calc(0% + ' + (extraX || 0) + 'px), calc(' + (-reelIdx * 100) + '% + ' + (extraY || 0) + 'px), 0)';
   feed.querySelectorAll('video').forEach((v, i) => { if (i !== reelIdx) v.pause(); });
 }
 function goTo(i){
@@ -260,26 +261,32 @@ function bindViewerGestures(){
   feed.dataset.g = '1';
   const view = $('reelsView');
   const EDGE = 40, FLIP = 55, EXIT = 90;
-  let sx = 0, sy = 0, dx = 0, dy = 0, active = false, fromLeft = false, fromRight = false;
+  let sx = 0, sy = 0, dx = 0, dy = 0, active = false, fromLeft = false;
   feed.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     active = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0;
     fromLeft = sx <= EDGE;
-    fromRight = sx >= (window.innerWidth - EDGE);
     feed.style.transition = 'none';
   });
   feed.addEventListener('pointermove', (e) => {
     if (!active) return;
     dx = e.clientX - sx; dy = e.clientY - sy;
-    const horizontal = Math.abs(dx) > Math.abs(dy);
-    /* nothing ever moves sideways: a sideways drag leaves the photo exactly where it is */
-    place(false, 0, horizontal ? 0 : dy);
+    if (fromLeft && dx > 0) {
+      /* pulling from the left edge drags the whole viewer aside */
+      const d = Math.abs(dx);
+      view.style.background = 'rgba(0,0,0,' + Math.max(.05, 1 - d / 520) + ')';
+      place(false, dx, 0);
+    } else {
+      /* everywhere else only the vertical axis ever moves */
+      place(false, 0, Math.abs(dx) > Math.abs(dy) ? 0 : dy);
+    }
   });
   const end = () => {
     if (!active) return;
     active = false;
     view.style.background = '';
-    /* sideways: a swipe to the left closes the viewer, a swipe to the right does nothing */
+    if (fromLeft && dx > EXIT) { exitReelsAnimated(); return; }
+    /* sideways: a swipe to the left closes, a swipe to the right does nothing */
     if (Math.abs(dx) > Math.abs(dy)) {
       if (dx <= -EXIT) { closeReels(); return; }
       place(true);
@@ -292,6 +299,29 @@ function bindViewerGestures(){
   };
   feed.addEventListener('pointerup', end);
   feed.addEventListener('pointercancel', end);
+}
+
+/* he chooses, with the icon at the top, whether the photo fills the screen or shows whole */
+async function applyViewerFill(){
+  let on = false;
+  try { on = (await metaGet('viewerFill', '0')) === '1'; } catch (e) { on = false; }
+  $('reelsView').classList.toggle('fill', on);
+  const b = $('reelsFillBtn');
+  if (b) b.classList.toggle('on', on);
+}
+
+/* leaving from the left edge: the whole viewer slides away, then closes */
+function exitReelsAnimated(){
+  const feed = $('reelsFeed');
+  const view = $('reelsView');
+  feed.style.transition = 'transform .26s cubic-bezier(.32,.72,.32,1)';
+  feed.style.transform = 'translate3d(calc(0% + ' + Math.max(window.innerWidth, 320) + 'px), calc(' + (-reelIdx * 100) + '% + 0px), 0)';
+  view.style.background = 'rgba(0,0,0,0)';
+  setTimeout(() => {
+    closeReels();
+    feed.style.transition = 'none';
+    place(false);
+  }, 270);
 }
 
 function closeReels(){
@@ -615,6 +645,11 @@ function wire(){
   $('photoInput').onchange = (e) => { const f = e.target.files; if (f && f.length) importPhotos(f); e.target.value = ''; };
   $('videoInput').onchange = (e) => { const f = e.target.files; if (f && f.length) importVideos(f); e.target.value = ''; };
   $('reelsBtn').onclick = () => openReels(listForView(), null);
+  $('reelsFillBtn').onclick = async () => {
+    const on = $('reelsView').classList.contains('fill');
+    await metaSet('viewerFill', on ? '0' : '1');
+    applyViewerFill();
+  };
   $('newFolderBtn').onclick = newFolder;
 
   $('themeBtn').onclick = async () => {
