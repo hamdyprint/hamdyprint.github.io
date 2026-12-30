@@ -242,65 +242,44 @@ function openReels(list, startId){
   bindViewerGestures();
 }
 
-/* the feed is one long row; moving to a photo is a transform, so both axes can flip */
-function place(animate, extraX, extraY){
+/* the feed is one long row, but nothing ever slides: a photo change is an instant jump */
+function place(){
   const feed = $('reelsFeed');
-  feed.style.transition = animate ? 'transform .3s cubic-bezier(.22,.61,.36,1)' : 'none';
-  feed.style.transform = 'translate3d(calc(' + (-reelIdx * 100) + '% + ' + (extraX || 0) + 'px), ' + (extraY || 0) + 'px, 0)';
+  feed.style.transition = 'none';
+  feed.style.transform = 'translate3d(calc(' + (-reelIdx * 100) + '% + 0px), 0px, 0)';
   feed.querySelectorAll('video').forEach((v, i) => { if (i !== reelIdx) v.pause(); });
 }
 function goTo(i){
   const n = reelList.length;
   reelIdx = Math.min(n - 1, Math.max(0, i));
-  place(true);
+  place();
 }
 function bindViewerGestures(){
   const feed = $('reelsFeed');
   if (feed.dataset.g) return;
   feed.dataset.g = '1';
-  const view = $('reelsView');
-  const EDGE = 40, FLIP = 55, EXIT = 90;
-  let sx = 0, sy = 0, dx = 0, dy = 0, active = false, fromLeft = false, fromRight = false;
+  const FLIP = 55, EXIT = 90;
+  let sx = 0, sy = 0, dx = 0, dy = 0, active = false;
   feed.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     active = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0;
-    fromLeft = sx <= EDGE;
-    fromRight = sx >= (window.innerWidth - EDGE);
-    feed.style.transition = 'none';
   });
   feed.addEventListener('pointermove', (e) => {
     if (!active) return;
     dx = e.clientX - sx; dy = e.clientY - sy;
-    const exiting = (fromLeft && dx > 0) || (fromRight && dx < 0);
-    const horizontal = Math.abs(dx) > Math.abs(dy);
-    if (exiting || (horizontal && dx < 0)) {
-      /* swiping left closes the viewer; the photo follows the finger */
-      const d = Math.abs(dx);
-      view.style.background = 'rgba(0,0,0,' + Math.max(.05, 1 - d / 520) + ')';
-      place(false, dx, 0);
-    } else if (horizontal) {
-      /* swiping right does nothing at all: no movement */
-      place(false, 0, 0);
-    } else {
-      place(false, dx, dy);
-    }
+    /* nothing moves under the finger: the photo only changes when he lets go */
   });
   const end = () => {
     if (!active) return;
     active = false;
-    view.style.background = '';
-    if (fromLeft && dx > EXIT) { closeReels(); return; }
-    if (fromRight && dx < -EXIT) { closeReels(); return; }
-    /* horizontal swipe: left closes the viewer, right does nothing */
+    /* sideways: a swipe to the left closes, a swipe to the right does nothing */
     if (Math.abs(dx) > Math.abs(dy)) {
-      if (dx <= -EXIT) { closeReels(); return; }
-      place(true);
+      if (dx <= -EXIT) closeReels();
       return;
     }
-    /* flipping is up and down only */
+    /* up and down change the photo instantly */
     if (dy <= -FLIP) goTo(reelIdx + 1);
     else if (dy >= FLIP) goTo(reelIdx - 1);
-    else place(true);
   };
   feed.addEventListener('pointerup', end);
   feed.addEventListener('pointercancel', end);
