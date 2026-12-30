@@ -1,0 +1,465 @@
+/* ================= shared helpers: db, exif, compress, zip, pdf ================= */
+
+/* ---------- IndexedDB ---------- */
+const DB_NAME = 'albumna';
+const DB_VER = 1;
+let _db = null;
+
+function openDB(){
+  if (_db) return Promise.resolve(_db);
+  return new Promise((res, rej) => {
+    const req = indexedDB.open(DB_NAME, DB_VER);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('items')) {
+        const s = db.createObjectStore('items', { keyPath: 'id' });
+        s.createIndex('takenAt', 'takenAt');
+        s.createIndex('kind', 'kind');
+      }
+      if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'k' });
+      if (!db.objectStoreNames.contains('albums')) db.createObjectStore('albums', { keyPath: 'id' });
+    };
+    req.onsuccess = () => { _db = req.result; res(_db); };
+    req.onerror = () => rej(req.error);
+  });
+}
+
+async function dbAll(store){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r = tx.objectStore(store).getAll();
+    r.onsuccess = () => res(r.result || []);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function dbGet(store, key){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r = tx.objectStore(store).get(key);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function dbPut(store, val){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(val);
+    tx.oncomplete = () => res(true);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function dbDel(store, key){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).delete(key);
+    tx.oncomplete = () => res(true);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function dbClear(store){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).clear();
+    tx.oncomplete = () => res(true);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+
+/* meta helpers */
+async function metaGet(k, dflt){
+  const row = await dbGet('meta', k);
+  return row ? row.v : dflt;
+}
+async function metaSet(k, v){ return dbPut('meta', { k, v }); }
+
+/* ---------- ids ---------- */
+function uid(){
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+}
+
+/* ---------- Arabic dates ---------- */
+const AR_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+function monthLabel(y, m){ return AR_MONTHS[m] + ' ' + y; }
+function fullDate(ts){
+  const d = new Date(ts);
+  const h = d.getHours(), mi = d.getMinutes();
+  const ampm = h < 12 ? 'ص' : 'م';
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return d.getDate() + ' ' + AR_MONTHS[d.getMonth()] + ' ' + d.getFullYear() +
+         ' — ' + hh + ':' + String(mi).padStart(2,'0') + ' ' + ampm;
+}
+function shortDate(ts){
+  const d = new Date(ts);
+  return d.getDate() + ' ' + AR_MONTHS[d.getMonth()];
+}
+
+/* ---------- EXIF date ---------- */
+function exifDateFromJpeg(buffer){
+  try {
+    const view = new DataView(buffer);
+    if (view.getUint16(0, false) !== 0xFFD8) return null;
+    let off = 2;
+    while (off < view.byteLength - 4) {
+      if (view.getUint8(off) !== 0xFF) { off++; continue; }
+      const marker = view.getUint8(off + 1);
+      const size = view.getUint16(off + 2, false);
+      if (marker === 0xE1) {
+        const start = off + 4;
+        if (view.getUint32(start, false) === 0x45786966) { // "Exif"
+          const tiff = start + 6;
+          const little = view.getUint16(tiff, false) === 0x4949;
+          const ifd0 = tiff + view.getUint32(tiff + 4, little);
+          const readTag = (dirStart) => {
+            const count = view.getUint16(dirStart, little);
+            let out = {};
+            for (let i = 0; i < count; i++) {
+              const entry = dirStart + 2 + i * 12;
+              const tag = view.getUint16(entry, little);
+              const type = view.getUint16(entry + 2, little);
+              const num = view.getUint32(entry + 4, little);
+              if (type === 2 && num <= 4) {
+                out[tag] = String.fromCharCode(view.getUint8(entry+8), view.getUint8(entry+9),
+                  view.getUint8(entry+10), view.getUint8(entry+11)).replace(/\0.*$/,'');
+              } else if (type === 2) {
+                const vOff = tiff + view.getUint32(entry + 8, little);
+                let s = '';
+                for (let j = 0; j < num && vOff + j < view.byteLength; j++) {
+                  const c = view.getUint8(vOff + j);
+                  if (c === 0) break;
+                  s += String.fromCharCode(c);
+                }
+                out[tag] = s;
+              } else if (type === 4) {
+                out[tag] = view.getUint32(entry + 8, little);
+              }
+            }
+            return out;
+          };
+          const ifd0Tags = readTag(ifd0);
+          let dateStr = ifd0Tags[0x0132] || null; // DateTime
+          if (ifd0Tags[0x8769]) {
+            const exifIfd = tiff + ifd0Tags[0x8769];
+            const exifTags = readTag(exifIfd);
+            if (exifTags[0x9003]) dateStr = exifTags[0x9003]; // DateTimeOriginal
+            else if (exifTags[0x9004]) dateStr = exifTags[0x9004];
+          }
+          if (!dateStr) return null;
+          const m = dateStr.match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+          if (!m) return null;
+          const d = new Date(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +m[6]);
+          return isNaN(d.getTime()) ? null : d.getTime();
+        }
+      }
+      off += 2 + size;
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+/* ---------- EXIF gps ---------- */
+function exifGpsFromJpeg(buffer){
+  try {
+    const view = new DataView(buffer);
+    if (view.getUint16(0, false) !== 0xFFD8) return null;
+    let off = 2;
+    while (off < view.byteLength - 4) {
+      if (view.getUint8(off) !== 0xFF) { off++; continue; }
+      const marker = view.getUint8(off + 1);
+      const size = view.getUint16(off + 2, false);
+      if (marker === 0xE1) {
+        const start = off + 4;
+        if (view.getUint32(start, false) === 0x45786966) {
+          const tiff = start + 6;
+          const little = view.getUint16(tiff, false) === 0x4949;
+          const ifd0 = tiff + view.getUint32(tiff + 4, little);
+          const readEntries = (dirStart) => {
+            const out = {};
+            if (dirStart + 2 > view.byteLength) return out;
+            const count = view.getUint16(dirStart, little);
+            for (let i = 0; i < count; i++) {
+              const entry = dirStart + 2 + i * 12;
+              if (entry + 12 > view.byteLength) break;
+              const tag = view.getUint16(entry, little);
+              const type = view.getUint16(entry + 2, little);
+              const num = view.getUint32(entry + 4, little);
+              if (type === 2 && num <= 4) {
+                let s2 = '';
+                for (let k = 0; k < 4; k++) {
+                  const c = view.getUint8(entry + 8 + k);
+                  if (!c) break;
+                  s2 += String.fromCharCode(c);
+                }
+                out[tag] = s2;
+              } else if (type === 2) {
+                const vOff = tiff + view.getUint32(entry + 8, little);
+                let s2 = '';
+                for (let j = 0; j < num && vOff + j < view.byteLength; j++) {
+                  const c = view.getUint8(vOff + j);
+                  if (!c) break;
+                  s2 += String.fromCharCode(c);
+                }
+                out[tag] = s2;
+              } else if (type === 4) {
+                out[tag] = view.getUint32(entry + 8, little);
+              } else if (type === 5) {
+                const vOff = tiff + view.getUint32(entry + 8, little);
+                const vals = [];
+                for (let j = 0; j < num; j++) {
+                  const n = view.getUint32(vOff + j * 8, little);
+                  const d = view.getUint32(vOff + j * 8 + 4, little);
+                  vals.push(d ? n / d : 0);
+                }
+                out[tag] = vals;
+              }
+            }
+            return out;
+          };
+          const tags = readEntries(ifd0);
+          if (!tags[0x8825]) return null;
+          const g = readEntries(tiff + tags[0x8825]);
+          if (!Array.isArray(g[2]) || !Array.isArray(g[4])) return null;
+          const toDeg = v => v[0] + (v[1] || 0) / 60 + (v[2] || 0) / 3600;
+          let lat = toDeg(g[2]), lon = toDeg(g[4]);
+          if (g[1] === 'S') lat = -lat;
+          if (g[3] === 'W') lon = -lon;
+          if (!isFinite(lat) || !isFinite(lon) || (!lat && !lon)) return null;
+          return { lat, lon };
+        }
+      }
+      off += 2 + size;
+    }
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+/* ---------- image compress ---------- */
+const MAX_EDGE = 1600;
+const THUMB_EDGE = 420;
+const JPEG_Q = 0.82;
+
+function loadImage(file){
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); res(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image decode failed')); };
+    img.src = url;
+  });
+}
+
+async function compressImage(file){
+  const img = await loadImage(file);
+  const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+  const scale = Math.min(1, MAX_EDGE / Math.max(w0, h0));
+  const w = Math.round(w0 * scale), h = Math.round(h0 * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', JPEG_Q));
+
+  const tScale = Math.min(1, THUMB_EDGE / Math.max(w0, h0));
+  const tw = Math.max(1, Math.round(w0 * tScale)), th = Math.max(1, Math.round(h0 * tScale));
+  const tc = document.createElement('canvas');
+  tc.width = tw; tc.height = th;
+  tc.getContext('2d').drawImage(img, 0, 0, tw, th);
+  const thumb = await new Promise(r => tc.toBlob(r, 'image/jpeg', 0.7));
+
+  return { blob, thumb, w, h, origW: w0, origH: h0 };
+}
+
+/* ---------- crc32 ---------- */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(bytes){
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* ---------- ZIP (store only) ---------- */
+async function buildZip(entries){
+  // entries: [{name, data:Uint8Array}]
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  const enc = new TextEncoder();
+  const now = new Date();
+  const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF;
+  const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+
+  for (const e of entries) {
+    const nameBytes = enc.encode(e.name);
+    const crc = crc32(e.data);
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const dv = new DataView(lh.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0x0800, true); // utf8 names
+    dv.setUint16(8, 0, true);      // store
+    dv.setUint16(10, dosTime, true);
+    dv.setUint16(12, dosDate, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, e.data.length, true);
+    dv.setUint32(22, e.data.length, true);
+    dv.setUint16(26, nameBytes.length, true);
+    dv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+    chunks.push(lh, e.data);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cdv = new DataView(ch.buffer);
+    cdv.setUint32(0, 0x02014b50, true);
+    cdv.setUint16(4, 20, true);
+    cdv.setUint16(6, 20, true);
+    cdv.setUint16(8, 0x0800, true);
+    cdv.setUint16(10, 0, true);
+    cdv.setUint16(12, dosTime, true);
+    cdv.setUint16(14, dosDate, true);
+    cdv.setUint32(16, crc, true);
+    cdv.setUint32(20, e.data.length, true);
+    cdv.setUint32(24, e.data.length, true);
+    cdv.setUint16(28, nameBytes.length, true);
+    cdv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    central.push(ch);
+
+    offset += lh.length + e.data.length;
+  }
+  const centralSize = central.reduce((a, c) => a + c.length, 0);
+  const end = new Uint8Array(22);
+  const edv = new DataView(end.buffer);
+  edv.setUint32(0, 0x06054b50, true);
+  edv.setUint16(8, entries.length, true);
+  edv.setUint16(10, entries.length, true);
+  edv.setUint32(12, centralSize, true);
+  edv.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, end], { type: 'application/zip' });
+}
+
+/* ---------- PDF of images ---------- */
+function jpegSize(bytes){
+  let i = 2;
+  while (i < bytes.length) {
+    if (bytes[i] !== 0xFF) { i++; continue; }
+    const marker = bytes[i+1];
+    const len = (bytes[i+2] << 8) | bytes[i+3];
+    if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+      return { h: (bytes[i+5] << 8) | bytes[i+6], w: (bytes[i+7] << 8) | bytes[i+8] };
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+async function buildPdf(items, onProgress){
+  const enc = new TextEncoder();
+  const objects = [];   // 1-indexed later
+  const push = (bytes) => { objects.push(bytes); return objects.length; };
+
+  // object 1: catalog (filled at end), 2: pages (filled at end)
+  push(null); // 1 catalog
+  push(null); // 2 pages
+
+  const pageIds = [];
+  const fontId = push(enc.encode('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'));
+  let done = 0;
+
+  for (const it of items) {
+    const jpeg = new Uint8Array(await it.blob.arrayBuffer());
+    const dim = jpegSize(jpeg) || { w: it.w || 1000, h: it.h || 1000 };
+    const imgId = push(null); // reserve for stream object, we build manually below
+    // build image object bytes
+    const head = enc.encode(`<< /Type /XObject /Subtype /Image /Width ${dim.w} /Height ${dim.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`);
+    const tail = enc.encode('\nendstream');
+    const imgBytes = new Uint8Array(head.length + jpeg.length + tail.length);
+    imgBytes.set(head, 0); imgBytes.set(jpeg, head.length); imgBytes.set(tail, head.length + jpeg.length);
+    objects[imgId - 1] = imgBytes;
+
+    // A4 portrait 595x842
+    const PW = 595.28, PH = 841.89, M = 36;
+    const availW = PW - M * 2, availH = PH - M * 2;
+    const s = Math.min(availW / dim.w, availH / dim.h);
+    const dw = dim.w * s, dh = dim.h * s;
+    const x = (PW - dw) / 2, y = (PH - dh) / 2 + 8;
+    const content = `q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
+    const cBytes = enc.encode(content);
+    const cHead = enc.encode(`<< /Length ${cBytes.length} >>\nstream\n`);
+    const cTail = enc.encode('\nendstream');
+    const cObj = new Uint8Array(cHead.length + cBytes.length + cTail.length);
+    cObj.set(cHead, 0); cObj.set(cBytes, cHead.length); cObj.set(cTail, cHead.length + cBytes.length);
+    const contentId = push(cObj);
+
+    const page = enc.encode(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im0 ${imgId} 0 R >> /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`);
+    pageIds.push(push(page));
+
+    done++;
+    if (onProgress) onProgress(done, items.length);
+    if (done % 5 === 0) await new Promise(r => setTimeout(r, 0));
+  }
+
+  objects[0] = enc.encode('<< /Type /Catalog /Pages 2 0 R >>');
+  objects[1] = enc.encode(`<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map(i => i + ' 0 R').join(' ')}] >>`);
+
+  // serialize with xref
+  const parts = [enc.encode('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n')];
+  let len = parts[0].length;
+  const offsets = [];
+  objects.forEach((obj, idx) => {
+    offsets.push(len);
+    const head = enc.encode(`${idx + 1} 0 obj\n`);
+    const tail = enc.encode('\nendobj\n');
+    parts.push(head, obj, tail);
+    len += head.length + obj.length + tail.length;
+  });
+  const xrefStart = len;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  offsets.forEach(o => { xref += String(o).padStart(10, '0') + ' 00000 n \n'; });
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+  parts.push(enc.encode(xref));
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+function asciiOnly(s){
+  return s.replace(/[^\x20-\x7E]/g, '').trim();
+}
+
+/* ---------- download / share ---------- */
+async function offerFile(blob, filename, title){
+  const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: title || filename });
+      return 'shared';
+    } catch (e) {
+      if (e && e.name === 'AbortError') return 'cancelled';
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.getElementById('downloadLink');
+  a.href = url; a.download = filename; a.textContent = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return 'downloaded';
+}
+
+function bytesLabel(n){
+  if (n < 1024) return n + ' بايت';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' كيلوبايت';
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' ميجا';
+  return (n / 1024 / 1024 / 1024).toFixed(2) + ' جيجا';
+}
