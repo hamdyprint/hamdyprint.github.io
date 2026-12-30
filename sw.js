@@ -1,11 +1,11 @@
-const CACHE = 'our-album-hs-v38';
+const CACHE = 'album-root-v38';
 const CORE = ['./', './index.html', './style.css?v=38', './libs.js?v=38', './app.js?v=38', './app2.js?v=38',
   './manifest.webmanifest?v=38', '/our-album-hs/icons/icon-180.png', '/our-album-hs/icons/icon-192.png', '/our-album-hs/icons/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.indexOf('album-root-') === 0 && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 const DOC = /^\/(index\.html)?$/;
 const ASSET = /^\/(style\.css|libs\.js|app\.js|app2\.js|sw\.js|manifest\.webmanifest)$/;
