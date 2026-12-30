@@ -238,9 +238,14 @@ function exifGpsFromJpeg(buffer){
 }
 
 /* ---------- image compress ---------- */
-const MAX_EDGE = 1600;
+/* quality: a JPEG that is already big enough is stored exactly as it came in,
+   so the copy in the album is the same file he took. Only bigger or non-JPEG
+   files are re-encoded, and then at 4096px / 92% which is visually identical. */
+const MAX_EDGE = 4096;
 const THUMB_EDGE = 420;
-const JPEG_Q = 0.82;
+const JPEG_Q = 0.92;
+const KEEP_ORIGINAL_MAX_EDGE = 4096;
+const KEEP_ORIGINAL_MAX_BYTES = 15 * 1024 * 1024;
 
 function loadImage(file){
   return new Promise((res, rej) => {
@@ -252,17 +257,29 @@ function loadImage(file){
   });
 }
 
+function isJpegFile(file){
+  const t = (file.type || '').toLowerCase();
+  const n = (file.name || '').toLowerCase();
+  return t === 'image/jpeg' || t === 'image/jpg' || /\.jpe?g$/.test(n);
+}
+
 async function compressImage(file){
   const img = await loadImage(file);
   const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
-  const scale = Math.min(1, MAX_EDGE / Math.max(w0, h0));
-  const w = Math.round(w0 * scale), h = Math.round(h0 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, w, h);
-  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', JPEG_Q));
+  let blob, w, h, kept = false;
+  if (isJpegFile(file) && Math.max(w0, h0) <= KEEP_ORIGINAL_MAX_EDGE && file.size <= KEEP_ORIGINAL_MAX_BYTES) {
+    /* the original bytes are the album copy: nothing is thrown away */
+    blob = file; w = w0; h = h0; kept = true;
+  } else {
+    const scale = Math.min(1, MAX_EDGE / Math.max(w0, h0));
+    w = Math.round(w0 * scale); h = Math.round(h0 * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', JPEG_Q));
+  }
 
   const tScale = Math.min(1, THUMB_EDGE / Math.max(w0, h0));
   const tw = Math.max(1, Math.round(w0 * tScale)), th = Math.max(1, Math.round(h0 * tScale));
@@ -271,7 +288,43 @@ async function compressImage(file){
   tc.getContext('2d').drawImage(img, 0, 0, tw, th);
   const thumb = await new Promise(r => tc.toBlob(r, 'image/jpeg', 0.7));
 
-  return { blob, thumb, w, h, origW: w0, origH: h0 };
+  return { blob, thumb, w, h, origW: w0, origH: h0, keptOriginal: kept };
+}
+
+/* the date a video was actually filmed, read from the file itself (mp4/mov),
+   so rebuilding from a backup does not scramble the timeline */
+async function videoCreatedAt(file){
+  try {
+    const head = await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer();
+    const dv = new DataView(head);
+    const len = dv.byteLength;
+    const str = (o) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
+    const find = (type, from, to) => {
+      for (let i = from; i + 8 <= to; i++) {
+        if (dv.getUint8(i + 4) === type.charCodeAt(0) && dv.getUint8(i + 5) === type.charCodeAt(1) &&
+            dv.getUint8(i + 6) === type.charCodeAt(2) && dv.getUint8(i + 7) === type.charCodeAt(3)) return i;
+      }
+      return -1;
+    };
+    const moov = find('moov', 0, len - 8);
+    if (moov < 0) return null;
+    const mvhd = find('mvhd', moov, len - 8);
+    if (mvhd < 0) return null;
+    const version = dv.getUint8(mvhd + 8);
+    let secs;
+    if (version === 1) {
+      const hi = dv.getUint32(mvhd + 12), lo = dv.getUint32(mvhd + 16);
+      secs = hi * 4294967296 + lo;
+    } else {
+      secs = dv.getUint32(mvhd + 12);
+    }
+    if (!secs) return null;
+    const ms = (secs - 2082844800) * 1000;   /* 1904-01-01 -> 1970-01-01 */
+    const d = new Date(ms);
+    const y = d.getUTCFullYear();
+    if (isNaN(ms) || y < 1990 || y > 2100) return null;
+    return ms;
+  } catch (e) { return null; }
 }
 
 /* ---------- crc32 ---------- */

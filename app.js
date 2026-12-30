@@ -283,7 +283,7 @@ function updateProgress(done, total, sub){
 }
 function hideProgress(){ $('progress').classList.add('hidden'); }
 
-const MAX_VIDEO_BYTES = 300 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 
 async function importPhotos(files){
   const list = Array.from(files).filter(f => f.type.startsWith('image/'));
@@ -359,9 +359,10 @@ async function importVideos(files){
     if (f.size > MAX_VIDEO_BYTES) { skipped++; updateProgress(i + 1, list.length); continue; }
     try {
       const poster = await videoPoster(f);
+      const shotAt = await videoCreatedAt(f);
       await dbPut('items', {
-        id: uid(), kind: 'video', takenAt: f.lastModified || Date.now(),
-        dateSource: 'file',
+        id: uid(), kind: 'video', takenAt: shotAt || f.lastModified || Date.now(),
+        dateSource: shotAt ? 'meta' : 'file',
         blob: f, poster, w: 0, h: 0,
         origSize: f.size, size: f.size,
         createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null, mime: f.type
@@ -375,7 +376,7 @@ async function importVideos(files){
   renderAll();
   if (ok) toast('تم ضيف ' + ok + ' فيديو.');
   const notes = [];
-  if (skipped) notes.push(skipped + ' فيديو أكبر من ٣٠٠ ميجا واتخطى، عشان مياكلش مساحة الموبايل.');
+  if (skipped) notes.push(skipped + ' فيديو أكبر من ٥٠٠ ميجا ماتضافش. سيبهم في صور الموبايل، أو قسّمهم وأضفهم واحد واحد.');
   if (failed) notes.push(failed + ' فيديو مش اتقدر يتحفظ.');
   if (notes.length) modalInfo(notes.join(' '), null, () => backupAfterImport(ok));
   else backupAfterImport(ok);
