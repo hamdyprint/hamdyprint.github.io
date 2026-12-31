@@ -194,6 +194,8 @@ function paintSlots(){
     }
     slot.img.style.visibility = '';
     slot.img.style.transform = 'none';
+    const stale = slot.sec.querySelector('.missing-note');
+    if (stale) stale.remove();
     if (slot.id === it.id) continue;
     slot.id = it.id;
     const src = viewerSource(it);
@@ -215,7 +217,7 @@ window.currentPhoto = function () {
 window.paintViewer = function (animate) {
   const feed = $('reelsFeed');
   feed.style.transition = animate ? 'transform .3s ' + VIEW_EASE : 'none';
-  feed.style.transform = 'translate3d(calc(-100vw + ' + hDrag + 'px), ' + vDrag + 'px, 0) scale(' + vScale + ')';
+  feed.style.transform = 'translate3d(calc(-100% + ' + hDrag + 'px), ' + vDrag + 'px, 0) scale(' + vScale + ')';
 };
 
 window.viewerGoTo = function (i) {
@@ -225,13 +227,13 @@ window.viewerGoTo = function (i) {
   const feed = $('reelsFeed');
   const out = next > reelIdx ? -200 : 0;
   feed.style.transition = 'transform .2s ' + VIEW_EASE;
-  feed.style.transform = 'translate3d(calc(' + out + 'vw), 0, 0)';
+  feed.style.transform = 'translate3d(' + out + '%, 0, 0)';
   setTimeout(() => {
     reelIdx = next;
     vDrag = 0; hDrag = 0; vScale = 1;
     feed.style.transition = 'none';
     paintSlots();
-    feed.style.transform = 'translate3d(calc(-100vw), 0, 0)';
+    feed.style.transform = 'translate3d(-100%, 0, 0)';
     paintBar();
   }, 200);
 };
@@ -240,7 +242,7 @@ window.viewerExitDown = function () {
   const feed = $('reelsFeed');
   const h = Math.max(window.innerHeight, 480);
   feed.style.transition = 'transform .26s cubic-bezier(.32,.72,.32,1), opacity .26s ease';
-  feed.style.transform = 'translate3d(calc(-100vw), ' + h + 'px, 0) scale(.6)';
+  feed.style.transform = 'translate3d(-100%, ' + h + 'px, 0) scale(.6)';
   feed.style.opacity = '0';
   setTimeout(() => {
     closeReels();

@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 78;
+const APP_VERSION = 79;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -547,10 +547,18 @@ async function fileHash(file){
 function knownKeys(){
   const set = new Set();
   for (const it of state.items) {
+    if (it.broken) continue;          /* a photo with no bytes must not block its own re-import */
     if (it.hash) set.add(it.hash);
     else if (it.origSize && it.name) set.add('n:' + it.origSize + ':' + it.name);
   }
   return set;
+}
+
+/* when a good copy arrives for a row whose bytes were lost, the dead row goes */
+async function dropDeadTwin(hash){
+  if (!hash) return;
+  const dead = state.items.filter(it => it.broken && it.hash === hash);
+  for (const it of dead) { try { await dbDel('items', it.id); } catch (e) {} }
 }
 
 async function videoPoster(file){
@@ -655,11 +663,11 @@ async function checkBroken(){
     line.textContent = 'كل الصور سليمة، مفيش حاجة ناقصة.';
     return;
   }
-  const names = bad.slice(0, 3).map(it => it.name || 'صورة').join('، ');
+  const names = bad.slice(0, 3).map(it => it.caption || it.name || 'صورة').join('، ');
   line.textContent = 'فيه ' + bad.length + ' صورة ناقصة: ' + names + (bad.length > 3 ? ' وغيرها' : '') + '.';
   modalOpen({
     title: 'صور ناقصة',
-    bodyHtml: '<p class="note">' + esc(bad.length + ' صورة في الألبوم بياناتها مش كاملة، يعني مش هتفتح. صورك الأصلية في تطبيق «صور» سليمة، فامسح الدولاب هنا وضيفهم تاني.') + '</p>',
+    bodyHtml: '<p class="note">' + esc(bad.length + ' صورة في الألبوم الصورة نفسها مش متخزنة عندها (بايتاتها ضاعت وقت إضافة قديمة)، فبتفتح سودة. صورك الأصلية في تطبيق «صور» سليمة زي ما هي.') + '</p><p class="note">' + esc('الإصلاح: امسح السطور الناقصة من هنا، وبعدين اختار نفس الصور من تطبيق «صور» وضيفها تاني — مش هتتكرر، لأن السطر الناقص مش هيمنعها.') + '</p>',
     actions: [
       { label: 'امسح الناقص (' + bad.length + ')', style: 'danger', onClick: async () => {
           for (const it of bad) { try { await dbDel('items', it.id); } catch (e) {} }
@@ -857,6 +865,11 @@ async function processQueue(){
       rows.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0));
       const row = rows[0];
       const isVideo = row.kind === 'video';
+      if (!row.blob || (row.blob.size || 0) === 0) {
+        failed++;
+        try { await dbDel('queue', row.id); } catch (e) {}
+        continue;
+      }
       try {
         const f = new File([row.blob], row.name || (isVideo ? 'video' : 'photo'), { type: row.type || '', lastModified: row.lastModified || Date.now() });
         if (isVideo) {
@@ -874,6 +887,7 @@ async function processQueue(){
           if (hh && knownKeys().has(hh)) {
             dupes.push({ file: f, hash: hh });
           } else {
+            await dropDeadTwin(hh);
             const curFolder = state.folderId || null;
             state.folderId = row.folderId || null;
             try { await addOnePhoto(f, hh); } finally { state.folderId = curFolder; }
