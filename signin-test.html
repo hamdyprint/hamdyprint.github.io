@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>تجربة ربط جوجل</title>
+<style>
+  :root{color-scheme:light}
+  body{margin:0;font-family:-apple-system,system-ui,"Segoe UI",Tahoma,sans-serif;background:#faf5ee;color:#2b211c;
+       padding:22px 18px calc(28px + env(safe-area-inset-bottom));line-height:1.7}
+  h1{font-size:22px;margin:6px 0 4px}
+  p{margin:6px 0}
+  .muted{color:#7b6a5f;font-size:14px}
+  button{width:100%;margin:18px 0 10px;padding:16px;border:none;border-radius:18px;font-size:19px;font-weight:700;
+         font-family:inherit;color:#fff;background:linear-gradient(135deg,#e26d5c,#c94f3d);box-shadow:0 10px 24px -12px rgba(201,79,61,.8)}
+  button:disabled{opacity:.5}
+  .box{margin-top:14px;padding:16px;border-radius:16px;font-size:17px;font-weight:600;text-align:center;border:1px solid transparent}
+  .box.ok{background:#e8f7ec;border-color:#9fd8b0;color:#176436}
+  .box.bad{background:#fdeaea;border-color:#f0b4b4;color:#8c1f1f}
+  .box.mid{background:#fff5e0;border-color:#f0d79b;color:#7a5300}
+  .box.empty{background:#fff;border-color:#e6dcd2;color:#7b6a5f;font-weight:500}
+  pre{margin-top:16px;padding:12px;background:#fff;border:1px solid #e6dcd2;border-radius:12px;font-size:11px;
+      white-space:pre-wrap;word-break:break-word;color:#6b5a50;max-height:40vh;overflow:auto}
+</style>
+</head>
+<body>
+<h1>تجربة ربط جوجل</h1>
+<p class="muted" id="mode">...</p>
+<p class="muted">دوس الزرار، اختار حسابك، ودوس «السماح». النتيجة هتظهر تحت.</p>
+
+<button id="go" disabled>اربط جوجل</button>
+<div id="out" class="box empty">لسه مجربتش</div>
+<pre id="log"></pre>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+(function(){
+  var CLIENT_ID = '114791336230-93qjgjmp8ure6ikkg84j9drsce6bkhs8.apps.googleusercontent.com';
+  var SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  var out = document.getElementById('out'), logEl = document.getElementById('log'), btn = document.getElementById('go');
+  var standalone = (window.navigator.standalone === true) || window.matchMedia('(display-mode: standalone)').matches;
+  document.getElementById('mode').textContent = 'مكان التجربة: ' + (standalone ? 'التطبيق على الشاشة الرئيسية' : 'سفاري (متصفح عادي)');
+
+  function say(kind, text){ out.className = 'box ' + kind; out.textContent = text; }
+  function log(s){ logEl.textContent += s + '\n'; }
+  var client = null, timer = null;
+
+  function ready(){
+    if (!window.google || !google.accounts || !google.accounts.oauth2) { setTimeout(ready, 300); return; }
+    try {
+      client = google.accounts.oauth2.initTokenClient({
+        client_id: CLIENT_ID,
+        scope: SCOPE,
+        callback: onToken,
+        error_callback: onErr
+      });
+      btn.disabled = false;
+      log('client ready, standalone=' + standalone);
+    } catch (e) { log('init failed: ' + e); }
+  }
+  ready();
+
+  function onToken(resp){
+    clearTimeout(timer);
+    if (resp && resp.error) { say('bad', 'جوجل رفض: ' + resp.error); log('error: ' + JSON.stringify(resp)); return; }
+    log('token received, scopes=' + (resp && resp.scope));
+    say('ok', 'تمام، جوجل اشتغل من ' + (standalone ? 'الشاشة الرئيسية' : 'سفاري'));
+    fetch('https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id,name)', {
+      headers: { Authorization: 'Bearer ' + resp.access_token }
+    }).then(function(r){ log('drive status ' + r.status); return r.text(); })
+      .then(function(t){ log('drive body: ' + t.slice(0, 200));
+        say('ok', 'تمام، جوجل اشتغل ودرايف مفتوح ✅\n(من ' + (standalone ? 'الشاشة الرئيسية' : 'سفاري') + ')'); })
+      .catch(function(e){ log('drive failed: ' + e); say('mid', 'جوجل اشتغل بس درايف مردّش'); });
+  }
+
+  function onErr(err){
+    clearTimeout(timer);
+    log('error_callback: ' + JSON.stringify(err));
+    say('bad', 'جوجل رفض: ' + ((err && (err.type || err.message)) || 'خطأ'));
+  }
+
+  btn.onclick = function(){
+    if (!client) { say('mid', 'لسه بيحمل، استنى ثانية وجرب تاني'); return; }
+    say('mid', 'بنفتح نافذة جوجل...');
+    try { client.requestAccessToken(); }
+    catch (e) { say('bad', 'النافذة مش اتفتحت'); log('requestAccessToken threw: ' + e); return; }
+    clearTimeout(timer);
+    timer = setTimeout(function(){
+      say('bad', 'النافذة مفتحتش أو مارجعتش للصفحة');
+      log('timeout: no callback after 60s');
+    }, 60000);
+  };
+})();
+</script>
+</body>
+</html>
