@@ -310,7 +310,9 @@ function animateZoom(s, px, py, ms){
 
 /* back inside the edges, or back to the whole photo, without a jump */
 function settleZoom(){
-  const s = Math.min(VIEW_MAX_Z, Math.max(1, zoomScale));
+  let s = Math.min(VIEW_MAX_Z, Math.max(1, zoomScale));
+  /* a pinch that ends almost on the whole photo lands on the whole photo */
+  if (s < 1.06) s = 1;
   const lim = panLimits(s);
   const px = Math.max(-lim.mx, Math.min(lim.mx, panX));
   const py = Math.max(-lim.my, Math.min(lim.my, panY));
