@@ -221,8 +221,8 @@ function openReels(list, startId){
     sec.className = 'reel';
     if (it.kind === 'photo') {
       const img = document.createElement('img');
-      img.src = URL.createObjectURL(it.blob);
       img.alt = '';
+      img.decoding = 'async';
       sec.appendChild(img);
     } else {
       const v = document.createElement('video');
@@ -241,7 +241,31 @@ function openReels(list, startId){
   feed.style.opacity = '1';
   $('reelsView').classList.remove('hidden');
   paintViewer(false);
+  fillViewer();
   bindViewer();
+}
+
+/* keep a small window of photos loaded around the current one: the next and the
+   previous are already decoded before the finger gets there */
+function fillViewer(){
+  const feed = $('reelsFeed');
+  const secs = feed.querySelectorAll('.reel');
+  const n = secs.length;
+  const lo = Math.max(0, reelIdx - 2), hi = Math.min(n - 1, reelIdx + 2);
+  for (let i = 0; i < n; i++) {
+    const img = secs[i].querySelector('img');
+    if (!img) continue;
+    const it = reelList[i];
+    if (i >= lo && i <= hi) {
+      if (!img.getAttribute('src') && (it.display || it.blob)) {
+        img.src = URL.createObjectURL(it.display || it.blob);
+      }
+      if (it.display === undefined) ensureDisplay(it);
+    } else if (i < lo - 4 || i > hi + 4) {
+      const cur = img.getAttribute('src');
+      if (cur) { img.removeAttribute('src'); if (cur.indexOf('blob:') === 0) URL.revokeObjectURL(cur); }
+    }
+  }
 }
 
 /* ---------- viewer: the iPhone Photos model ----------
@@ -295,8 +319,22 @@ function paintZoom(){
 }
 
 function setZoom(s, px, py){
+  const was = zoomed;
   zoomScale = s; panX = px; panY = py; zoomed = s > 1.004;
+  if (zoomed !== was) swapSharp(zoomed);
   paintZoom();
+}
+
+/* the light copy is for swiping; the master is only for looking closely */
+function swapSharp(on){
+  const img = currentPhoto();
+  const it = reelList[reelIdx];
+  if (!img || !it || it.kind !== 'photo') return;
+  const want = on ? (it.blob || null) : (it.display || it.blob || null);
+  if (!want) return;
+  const cur = img.getAttribute('src');
+  img.src = URL.createObjectURL(want);
+  if (cur && cur.indexOf('blob:') === 0) setTimeout(() => URL.revokeObjectURL(cur), 800);
 }
 
 function animateZoom(s, px, py, ms){
@@ -366,6 +404,7 @@ function viewerGoTo(i){
   reelIdx = next;
   vDrag = 0; hDrag = 0; vScale = 1;
   paintViewer(true);
+  fillViewer();
 }
 
 function viewerExitDown(){
@@ -981,6 +1020,8 @@ function wire(){
   $('deleteAllBtn').onclick = deleteAll;
 
   $('backupChip').onclick = () => { state.tab = 'backup'; renderTabs(); renderBackupLine(); };
+  $('dupChip').onclick = openDupView;
+  $('dupClose').onclick = () => $('dupView').classList.add('hidden');
   $('sheet').onclick = (e) => { if (e.target.id === 'sheet') closeSheet(); };
   $('modal').onclick = (e) => { if (e.target.id === 'modal' && !modalLocked) closeModal(); };
 }

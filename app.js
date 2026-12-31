@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 63;
+const APP_VERSION = 64;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -173,6 +173,7 @@ function itemsOfKind(kind){
 /* ---------- render ---------- */
 function renderAll(){
   renderTimeline();
+  renderDupChip();
   renderStorage();
   renderBackupLine();
   renderBackupChip();
@@ -193,7 +194,7 @@ function countLabel(n, kind){
   const two = kind === 'photo' ? 'صورتين' : 'فيديوهين';
   const few = kind === 'photo' ? 'صور' : 'فيديوهات';
   const many = kind === 'photo' ? 'صورة' : 'فيديو';
-  if (n === 0) return 'مفيش';
+  if (n === 0) return '';
   if (n === 1) return one;
   if (n === 2) return two;
   if (n >= 3 && n <= 10) return n + ' ' + few;
@@ -220,7 +221,7 @@ function renderTimeline(){
   const line = $('countLine');
   line.textContent = state.folderId
     ? itemLabel(list.length)
-    : countLabel(photos, 'photo') + ' · ' + countLabel(videos, 'video');
+    : [countLabel(photos, 'photo'), countLabel(videos, 'video')].filter(Boolean).join(' · ');
   line.classList.toggle('hidden', list.length === 0);
   if (!list.length) return;
   const grid = document.createElement('div');
@@ -467,17 +468,135 @@ async function videoPoster(file){
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* the viewer shows a screen-sized copy, not the master: decoding a 12MP original
+   on every swipe is what makes a gallery feel heavy */
+const displayBusy = new Set();
+async function decodeForDisplay(blob){
+  if (typeof createImageBitmap === 'function') {
+    try { return await createImageBitmap(blob); } catch (e) {}
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('decode')); setTimeout(() => rej(new Error('decode-timeout')), 12000); });
+    return img;
+  } catch (e) { URL.revokeObjectURL(url); throw e; }
+}
+
+async function makeDisplay(blob){
+  try {
+    const bmp = await decodeForDisplay(blob);
+    const long = Math.max(bmp.width, bmp.height);
+    const k = Math.min(1, 2048 / long);
+    if (k > 0.94) { if (bmp.close) bmp.close(); if (bmp.src && bmp.src.indexOf('blob:') === 0) URL.revokeObjectURL(bmp.src); return null; }
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    if (bmp.close) bmp.close();
+    const out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.82));
+    c.width = c.height = 1;
+    return out;
+  } catch (e) { return null; }
+}
+
+async function ensureDisplay(it){
+  if (!it || it.kind !== 'photo' || it.display !== undefined || displayBusy.has(it.id)) return;
+  if (!it.blob || it.noThumb) return;
+  displayBusy.add(it.id);
+  try {
+    const d = await makeDisplay(it.blob);
+    it.display = d || null;
+    if (d) { try { await dbPut('items', it); } catch (e) {} }
+  } finally { displayBusy.delete(it.id); }
+}
+
+/* ---------- duplicates, side by side ---------- */
+function dupGroups(){
+  const map = new Map();
+  for (const it of state.items) {
+    if (it.kind !== 'photo' || !it.hash) continue;
+    if (!map.has(it.hash)) map.set(it.hash, []);
+    map.get(it.hash).push(it);
+  }
+  return [...map.values()].filter(g => g.length > 1);
+}
+
+function renderDupChip(){
+  const chip = $('dupChip');
+  if (!chip) return;
+  const extra = dupGroups().reduce((a, g) => a + g.length - 1, 0);
+  chip.classList.toggle('hidden', extra === 0);
+  chip.textContent = 'صور مكررة (' + extra + ')';
+}
+
+async function openDupView(){
+  const groups = dupGroups();
+  const body = $('dupBody');
+  body.innerHTML = '';
+  if (!groups.length) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.style.padding = '18px';
+    p.textContent = 'مفيش صور مكررة في الألبوم.';
+    body.appendChild(p);
+  }
+  for (const g of groups) {
+    const wrap = document.createElement('div');
+    wrap.className = 'dup-group';
+    const head = document.createElement('p');
+    head.className = 'note';
+    head.textContent = g.length + ' نسخة من نفس الصورة — دوس «امسح» على اللي مش عايزه';
+    wrap.appendChild(head);
+    const row = document.createElement('div');
+    row.className = 'dup-row';
+    for (const it of g) {
+      const tile = document.createElement('div');
+      tile.className = 'dup-tile';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.alt = '';
+      if (it.thumb || it.blob) img.src = URL.createObjectURL(it.thumb || it.blob);
+      const b = document.createElement('button');
+      b.className = 'btn danger dup-del';
+      b.textContent = 'امسح';
+      b.onclick = () => {
+        modalOpen({
+          title: 'تمسح الصورة دي؟',
+          bodyHtml: '<p class="note">هتتشال من الألبوم خالص، والنسخة التانية هتفضل.</p>',
+          actions: [
+            { label: 'امسح', style: 'danger', onClick: async () => {
+                await dbDel('items', it.id);
+                await loadData(); renderAll();
+                tile.remove();
+                toast('اتمسحت.');
+            } },
+            { label: 'لا', style: 'ghost' }
+          ]
+        });
+      };
+      tile.appendChild(img);
+      tile.appendChild(b);
+      row.appendChild(tile);
+    }
+    wrap.appendChild(row);
+    body.appendChild(wrap);
+  }
+  $('dupView').classList.remove('hidden');
+}
+
 async function addOnePhoto(f, hash){
   const head = await f.slice(0, 128 * 1024).arrayBuffer();
   const exifTs = exifDateFromJpeg(head);
   const gps = exifGpsFromJpeg(head);
   const takenAt = exifTs || f.lastModified || Date.now();
   const c = await compressImage(f);
+  const display = c.noDecode ? null : await makeDisplay(c.blob);
   await dbPut('items', {
     id: uid(), kind: 'photo', takenAt,
     dateSource: exifTs ? 'exif' : 'file',
     lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
-    blob: c.blob, thumb: c.thumb, w: c.w, h: c.h,
+    blob: c.blob, thumb: c.thumb, display: display, w: c.w, h: c.h,
     origW: c.origW, origH: c.origH,
     origSize: f.size, size: c.blob.size, mime: f.type || '',
     hash: hash || null, noThumb: !!c.noDecode,

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>الألبوم</title>
 <meta name="theme-color" content="#fff1e8">
-<link rel="manifest" href="manifest.webmanifest?v=60">
+<link rel="manifest" href="manifest.webmanifest?v=64">
 <link rel="apple-touch-icon" href="/our-album-hs/icons/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -23,7 +23,7 @@
 <meta name="twitter:title" content="الألبوم — أجمل ذكريات العمر">
 <meta name="twitter:description" content="ألبومنا الخاص، الصور والفيديوهات على الموبايل بس.">
 <meta name="twitter:image" content="https://hamdyprint.github.io/our-album-hs/icons/icon-512.png">
-<link rel="stylesheet" href="style.css?v=60">
+<link rel="stylesheet" href="style.css?v=64">
 </head>
 <body class="theme-light">
 <div id="bgLayer" class="bg-layer hidden" aria-hidden="true"></div>
@@ -108,6 +108,7 @@
         <button id="reelsBtn" class="btn outline"><svg class="bi"><use href="#i-play"/></svg>ريلز</button>
         <button id="newFolderBtn" class="btn outline"><svg class="bi"><use href="#i-folder"/></svg>فولدر</button>
       </div>
+      <button id="dupChip" class="backup-chip warn hidden"></button>
       <div id="countLine" class="count-line"></div>
       <p class="note" id="importLine" style="margin:6px 2px 0"></p>
       <button id="backupChip" class="backup-chip hidden"></button>
@@ -185,6 +186,16 @@
 </section>
 
 <!-- ===== REELS ===== -->
+<section id="dupView" class="screen dup hidden">
+  <header class="topbar">
+    <div class="topbar-row">
+      <button id="dupClose" class="icon-btn" aria-label="رجوع"><svg><use href="#i-close"/></svg></button>
+      <span class="app-name">صور مكررة</span>
+    </div>
+  </header>
+  <div id="dupBody" class="dup-body"></div>
+</section>
+
 <section id="reelsView" class="screen reels hidden">
   <button id="reelsClose" class="reels-close" aria-label="قفل"><svg><use href="#i-close"/></svg></button>
   <div id="reelsFeed" class="reels-feed"></div>
