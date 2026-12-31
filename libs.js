@@ -263,32 +263,85 @@ function isJpegFile(file){
   return t === 'image/jpeg' || t === 'image/jpg' || /\.jpe?g$/.test(n);
 }
 
+/* the iPhone refuses any canvas bigger than this, so nothing we draw may pass it */
+const CANVAS_MAX_PX = 16777216;
+
+function freeCanvas(c){ try { if (c) { c.width = 0; c.height = 0; } } catch (e) {} }
+
+/* draw into a canvas of the size we want, stepping down first when the photo is
+   bigger than the phone allows, and giving the canvas back straight away */
+async function canvasFromImage(img, tw, th){
+  let src = img;
+  let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+  while (w * h > CANVAS_MAX_PX) {
+    const k = Math.sqrt(CANVAS_MAX_PX / (w * h)) * 0.98;
+    const nw = Math.max(1, Math.round(w * k)), nh = Math.max(1, Math.round(h * k));
+    const mid = document.createElement('canvas');
+    mid.width = nw; mid.height = nh;
+    mid.getContext('2d').drawImage(src, 0, 0, nw, nh);
+    if (src !== img) freeCanvas(src);
+    src = mid; w = nw; h = nh;
+  }
+  const c = document.createElement('canvas');
+  c.width = tw; c.height = th;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, tw, th);
+  if (src !== img) freeCanvas(src);
+  return c;
+}
+
+async function blobFromCanvas(canvas, q){
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', q));
+  freeCanvas(canvas);
+  if (!blob) throw new Error('canvas-encode-failed');
+  return blob;
+}
+
 async function compressImage(file){
   const img = await loadImage(file);
-  const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
-  let blob, w, h, kept = false;
-  if (isJpegFile(file) && Math.max(w0, h0) <= KEEP_ORIGINAL_MAX_EDGE && file.size <= KEEP_ORIGINAL_MAX_BYTES) {
-    /* the original bytes are the album copy: nothing is thrown away */
-    blob = file; w = w0; h = h0; kept = true;
-  } else {
-    const scale = Math.min(1, MAX_EDGE / Math.max(w0, h0));
-    w = Math.round(w0 * scale); h = Math.round(h0 * scale);
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, w, h);
-    blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', JPEG_Q));
+  try {
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    if (!w0 || !h0) throw new Error('image-decode-failed');
+    let blob, w, h, kept = false;
+    if (isJpegFile(file) && Math.max(w0, h0) <= KEEP_ORIGINAL_MAX_EDGE && file.size <= KEEP_ORIGINAL_MAX_BYTES) {
+      /* the original bytes are the album copy: nothing is thrown away */
+      blob = file; w = w0; h = h0; kept = true;
+    } else {
+      const scale = Math.min(1, MAX_EDGE / Math.max(w0, h0));
+      w = Math.round(w0 * scale); h = Math.round(h0 * scale);
+      blob = await blobFromCanvas(await canvasFromImage(img, w, h), JPEG_Q);
+    }
+
+    const tScale = Math.min(1, THUMB_EDGE / Math.max(w0, h0));
+    const tw = Math.max(1, Math.round(w0 * tScale)), th = Math.max(1, Math.round(h0 * tScale));
+    const thumb = await blobFromCanvas(await canvasFromImage(img, tw, th), 0.7);
+
+    return { blob, thumb, w, h, origW: w0, origH: h0, keptOriginal: kept };
+  } finally {
+    try { img.src = ''; } catch (e) {}
   }
+}
 
-  const tScale = Math.min(1, THUMB_EDGE / Math.max(w0, h0));
-  const tw = Math.max(1, Math.round(w0 * tScale)), th = Math.max(1, Math.round(h0 * tScale));
-  const tc = document.createElement('canvas');
-  tc.width = tw; tc.height = th;
-  tc.getContext('2d').drawImage(img, 0, 0, tw, th);
-  const thumb = await new Promise(r => tc.toBlob(r, 'image/jpeg', 0.7));
+/* what went wrong with one photo, so the app can say something true instead of "failed" */
+function importErrorKind(e){
+  const name = (e && e.name) || '';
+  const msg = String((e && e.message) || e || '');
+  if (name === 'QuotaExceededError' || /quota|storage/i.test(name + ' ' + msg)) return 'quota';
+  if (/decode|encode|canvas|image/i.test(name + ' ' + msg)) return 'image';
+  return 'other';
+}
 
-  return { blob, thumb, w, h, origW: w0, origH: h0, keptOriginal: kept };
+/* a photo the phone sent without a type still counts if its name looks like one */
+function looksLikePhoto(f){
+  const t = (f && f.type) || '';
+  if (t) return t.startsWith('image/');
+  return /\.(jpe?g|png|heic|heif|webp|gif|tiff?|bmp|dng)$/i.test((f && f.name) || '');
+}
+function looksLikeVideo(f){
+  const t = (f && f.type) || '';
+  if (t) return t.startsWith('video/');
+  return /\.(mp4|mov|m4v|webm|avi|3gp|mkv)$/i.test((f && f.name) || '');
 }
 
 /* the date a video was actually filmed, read from the file itself (mp4/mov),

@@ -103,6 +103,7 @@ async function unlockApp(){
   await applyBackground();
   await loadData();
   renderAll();
+  setTimeout(reportInterruptedImport, 1200);
   setTimeout(maybeAutoBackup, 900);
 }
 
@@ -285,40 +286,98 @@ function hideProgress(){ $('progress').classList.add('hidden'); }
 
 const MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 
-async function importPhotos(files){
-  const list = Array.from(files).filter(f => f.type.startsWith('image/'));
-  if (!list.length) return;
-  showProgress('بضيف الصور...');
-  let ok = 0, failed = 0;
-  for (let i = 0; i < list.length; i++) {
-    const f = list[i];
-    try {
-      const head = await f.slice(0, 128 * 1024).arrayBuffer();
-      const exifTs = exifDateFromJpeg(head);
-      const gps = exifGpsFromJpeg(head);
-      const takenAt = exifTs || f.lastModified || Date.now();
-      const c = await compressImage(f);
-      await dbPut('items', {
-        id: uid(), kind: 'photo', takenAt,
-        dateSource: exifTs ? 'exif' : 'file',
-        lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
-        blob: c.blob, thumb: c.thumb, w: c.w, h: c.h,
-        origW: c.origW, origH: c.origH,
-        origSize: f.size, size: c.blob.size,
-        createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
-      });
-      ok++;
-    } catch (e) { failed++; }
-    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + (failed ? ' · ' + failed + ' فشل' : ''));
+/* how much room the phone has left for us, in bytes (null when the browser won't say) */
+async function storageRoom(){
+  try {
+    const est = await navigator.storage.estimate();
+    const quota = est.quota || 0, usage = est.usage || 0;
+    return { quota, usage, left: quota ? Math.max(0, quota - usage) : null };
+  } catch (e) { return null; }
+}
+
+function importNotes(word, reasons, room){
+  const notes = [];
+  if (reasons.quota) {
+    const nums = (room && room.quota)
+      ? ' المستعمل ' + bytesLabel(room.usage) + ' من ' + bytesLabel(room.quota) + '، والفاضي ' + bytesLabel(room.left) + '.'
+      : '';
+    notes.push(reasons.quota + ' ' + word + ' مش اتخزنوا لأن مساحة التطبيق على التليفون خلصت.' + nums +
+      ' اعمل نسخة احتياطية من تبويب النسخة الاحتياطية، وبعدين امسح شوية صور أو فيديوهات كبيرة من الألبوم وجرب تاني.');
   }
+  if (reasons.image) notes.push(reasons.image + ' ' + word + ' التليفون مش عارف يقراهم (صيغة غريبة أو الملف تالف). جرب تفتحهم في تطبيق الصور وتصدّرهم JPEG، أو ضيفهم واحد واحد.');
+  if (reasons.other) notes.push(reasons.other + ' ' + word + ' حصل فيهم خطأ ومتحفظوش. جرب تاني، ولو كرر قولي.');
+  return notes;
+}
+
+/* one loop for photos and videos: one file at a time, a breath between them,
+   a note of where we got to in case the phone closes the app mid-way */
+async function runImport(kind, list, doOne, extraNotes){
+  const word = kind === 'video' ? 'فيديو' : 'صورة';
+  showProgress(kind === 'video' ? 'بضيف الفيديوهات...' : 'بضيف الصور...');
+  await metaSet('importState', { kind: kind, total: list.length, done: 0, ok: 0, at: Date.now() });
+  let ok = 0;
+  const reasons = { quota: 0, image: 0, other: 0 };
+  for (let i = 0; i < list.length; i++) {
+    try { await doOne(list[i]); ok++; }
+    catch (e) { reasons[importErrorKind(e)] = (reasons[importErrorKind(e)] || 0) + 1; }
+    await metaSet('importState', { kind: kind, total: list.length, done: i + 1, ok: ok, at: Date.now() });
+    const bad = reasons.quota + reasons.image + reasons.other;
+    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + (bad ? ' · ' + bad + ' مش اتضاف' : ''));
+    await new Promise(r => setTimeout(r, 0));   /* let the phone breathe between files */
+  }
+  await metaSet('importState', null);
   hideProgress();
   await loadData();
   renderAll();
-  if (ok) toast('تم ضيف ' + ok + ' صورة.');
-  const notes = [];
-  if (failed) notes.push(failed + ' صورة مش اتقدرت تتقرا (صيغة مش مدعومة على المتصفح).');
+  if (ok) toast('تم ضيف ' + ok + ' ' + word + '.');
+  const notes = importNotes(word, reasons, await storageRoom());
+  if (extraNotes && extraNotes.length) notes.unshift(extraNotes.join(' '));
   if (notes.length) modalInfo(notes.join(' '), null, () => backupAfterImport(ok));
   else backupAfterImport(ok);
+}
+
+/* if the app was closed in the middle of an import, say so instead of nothing */
+async function reportInterruptedImport(){
+  try {
+    const st = await metaGet('importState', null);
+    if (!st || !st.total) return;
+    await metaSet('importState', null);
+    if ((st.done || 0) >= st.total) return;
+    const word = st.kind === 'video' ? 'فيديو' : 'صورة';
+    modalInfo('آخر مرة كنت بتضيف ' + st.total + ' ' + word + ' ووقف عند ' + (st.done || 0) + '، واتضاف منهم ' + (st.ok || 0) + '. التطبيق قفل في النص، غالبًا لأن التليفون كان مشغول. جرب ضيف الباقي على دفعات أصغر.', 'الإضافة اللي فاتت');
+  } catch (e) {}
+}
+
+async function importPhotos(files){
+  const all = Array.from(files || []);
+  if (!all.length) return;
+  const list = all.filter(looksLikePhoto);
+  if (!list.length) {
+    modalInfo('الملفات اللي اخترتها مش صور. لو بتختار من الآيفون، اختار من تطبيق «صور» نفسه مش من «الملفات».', 'مش عارف أضيفها');
+    return;
+  }
+  const room = await storageRoom();
+  const incoming = list.reduce((s, f) => s + (f.size || 0), 0);
+  if (room && room.left != null && incoming > room.left) {
+    modalInfo('المساحة الفاضية على التليفون ' + bytesLabel(room.left) + '، والصور اللي اخترتها ' + bytesLabel(incoming) + '، فمش هتكفي كلها. اعمل نسخة احتياطية، وبعدين امسح شوية من الألبوم، أو ضيفهم على دفعات.', 'المساحة مش كفاية');
+    return;
+  }
+  await runImport('photo', list, async (f) => {
+    const head = await f.slice(0, 128 * 1024).arrayBuffer();
+    const exifTs = exifDateFromJpeg(head);
+    const gps = exifGpsFromJpeg(head);
+    const takenAt = exifTs || f.lastModified || Date.now();
+    const c = await compressImage(f);
+    await dbPut('items', {
+      id: uid(), kind: 'photo', takenAt,
+      dateSource: exifTs ? 'exif' : 'file',
+      lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
+      blob: c.blob, thumb: c.thumb, w: c.w, h: c.h,
+      origW: c.origW, origH: c.origH,
+      origSize: f.size, size: c.blob.size,
+      createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
+    });
+  });
 }
 
 async function videoPoster(file){
@@ -350,34 +409,35 @@ async function videoPoster(file){
 }
 
 async function importVideos(files){
-  const list = Array.from(files).filter(f => f.type.startsWith('video/'));
-  if (!list.length) return;
-  showProgress('بضيف الفيديوهات...');
-  let ok = 0, skipped = 0, failed = 0;
-  for (let i = 0; i < list.length; i++) {
-    const f = list[i];
-    if (f.size > MAX_VIDEO_BYTES) { skipped++; updateProgress(i + 1, list.length); continue; }
-    try {
-      const poster = await videoPoster(f);
-      const shotAt = await videoCreatedAt(f);
-      await dbPut('items', {
-        id: uid(), kind: 'video', takenAt: shotAt || f.lastModified || Date.now(),
-        dateSource: shotAt ? 'meta' : 'file',
-        blob: f, poster, w: 0, h: 0,
-        origSize: f.size, size: f.size,
-        createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null, mime: f.type
-      });
-      ok++;
-    } catch (e) { failed++; }
-    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length);
+  const all = Array.from(files || []);
+  if (!all.length) return;
+  const picked = all.filter(looksLikeVideo);
+  if (!picked.length) {
+    modalInfo('الملفات اللي اخترتها مش فيديوهات. لو بتختار من الآيفون، اختار من تطبيق «صور» نفسه.', 'مش عارف أضيفها');
+    return;
   }
-  hideProgress();
-  await loadData();
-  renderAll();
-  if (ok) toast('تم ضيف ' + ok + ' فيديو.');
-  const notes = [];
-  if (skipped) notes.push(skipped + ' فيديو أكبر من ٥٠٠ ميجا ماتضافش. سيبهم في صور الموبايل، أو قسّمهم وأضفهم واحد واحد.');
-  if (failed) notes.push(failed + ' فيديو مش اتقدر يتحفظ.');
-  if (notes.length) modalInfo(notes.join(' '), null, () => backupAfterImport(ok));
-  else backupAfterImport(ok);
+  const list = picked.filter(f => f.size <= MAX_VIDEO_BYTES);
+  const tooBig = picked.length - list.length;
+  const extra = tooBig ? [tooBig + ' فيديو أكبر من ٥٠٠ ميجا ماتضافش. سيبهم في صور الموبايل، أو قسّمهم وأضفهم واحد واحد.'] : [];
+  if (!list.length) {
+    modalInfo(extra.join(' '), 'مش عارف أضيفها');
+    return;
+  }
+  const room = await storageRoom();
+  const incoming = list.reduce((s, f) => s + (f.size || 0), 0);
+  if (room && room.left != null && incoming > room.left) {
+    modalInfo('المساحة الفاضية على التليفون ' + bytesLabel(room.left) + '، والفيديوهات اللي اخترتها ' + bytesLabel(incoming) + '، فمش هتكفي. اعمل نسخة احتياطية، وبعدين امسح شوية من الألبوم، أو ضيفهم على دفعات.', 'المساحة مش كفاية');
+    return;
+  }
+  await runImport('video', list, async (f) => {
+    const poster = await videoPoster(f);
+    const shotAt = await videoCreatedAt(f);
+    await dbPut('items', {
+      id: uid(), kind: 'video', takenAt: shotAt || f.lastModified || Date.now(),
+      dateSource: shotAt ? 'meta' : 'file',
+      blob: f, poster, w: 0, h: 0,
+      origSize: f.size, size: f.size,
+      createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null, mime: f.type
+    });
+  }, extra);
 }
