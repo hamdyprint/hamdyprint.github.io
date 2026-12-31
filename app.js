@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 84;
+const APP_VERSION = 85;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -554,16 +554,23 @@ function knownKeys(){
   return set;
 }
 
-/* when a good copy arrives for a row whose bytes were lost, the dead row goes */
-async function dropDeadTwin(hash){
-  if (!hash) return;
-  const dead = state.items.filter(it => it.broken && it.hash === hash);
+/* when a good copy arrives for a row whose bytes were lost, the dead row goes.
+   The match is by fingerprint, or by name + size for rows imported before the
+   fingerprint was taken. */
+async function dropDeadTwin(hash, file){
+  const name = file ? (file.name || '') : '';
+  const size = file ? (file.size || 0) : 0;
+  if (!hash && !(name && size)) return;
+  const dead = state.items.filter(it => it.broken && (
+    (hash && it.hash === hash) ||
+    (name && size && it.name === name && it.origSize === size)
+  ));
   for (const it of dead) {
     /* the words he wrote stay with the picture when it comes back */
     try {
       const v = await metaGet('cap:' + it.id, undefined);
       const t = (v === undefined) ? (it.caption || null) : (v || null);
-      if (t) (window.__carryCaps = window.__carryCaps || []).push({ hash: hash, text: t });
+      if (t) (window.__carryCaps = window.__carryCaps || []).push({ hash: hash || null, name: name, size: size, text: t });
     } catch (e) {}
     try { await dbDel('items', it.id); } catch (e) {}
   }
@@ -788,7 +795,10 @@ async function addOnePhoto(f, hash){
     hash: hash || null, noThumb: !!c.noDecode,
     createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
   });
-  const carry = (window.__carryCaps || []).find(x => hash && x.hash === hash);
+  const carry = (window.__carryCaps || []).find(x =>
+    (hash && x.hash === hash) ||
+    (x.name && x.size && x.name === (f.name || '') && x.size === f.size)
+  );
   if (carry) {
     try { await metaSet('cap:' + newId, carry.text); } catch (e) {}
     window.__carryCaps = (window.__carryCaps || []).filter(x => x !== carry);
@@ -901,7 +911,7 @@ async function processQueue(){
           if (hh && knownKeys().has(hh)) {
             dupes.push({ file: f, hash: hh });
           } else {
-            await dropDeadTwin(hh);
+            await dropDeadTwin(hh, f);
             const curFolder = state.folderId || null;
             state.folderId = row.folderId || null;
             try { await addOnePhoto(f, hh); } finally { state.folderId = curFolder; }
