@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 69;
+const APP_VERSION = 70;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -843,6 +843,7 @@ async function processQueue(){
   try {
     await metaSet('lastImport', { at: Date.now(), kind: 'photo', total: added + dupes.length + failed, ok: added, quota: 0, image: failed, other: 0 });
   } catch (e) {}
+  try { buildDisplaysInBackground(); } catch (e) {}
   try { await renderAbout(); } catch (e) {}
   if (dupes.length) {
     modalOpen({
