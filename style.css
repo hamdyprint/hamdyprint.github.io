@@ -339,6 +339,10 @@ main{flex:1;padding:8px 20px 24px}
 .sel-btn.danger{color:#c0392b}
 .sel-btn.ghost{background:transparent}
 body.selecting #memoriesBtn,body.selecting #reelsBtn{opacity:.5}
+.sel-link{display:block;margin:0 2px 4px auto;padding:2px 4px;border:0;background:none;
+  color:var(--muted);font-family:inherit;font-size:13px;cursor:pointer}
+.sel-link.active{color:var(--accent)}
+body.selecting .toolbar{opacity:.45}
 
 /* ---------- الكلام تحت الصورة ---------- */
 .reel .cap{position:absolute;left:0;right:0;bottom:calc(76px + env(safe-area-inset-bottom));
