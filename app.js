@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 75;
+const APP_VERSION = 76;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -341,6 +341,7 @@ function makeCell(it, list){
 function buildCell(it, list){
   const cell = document.createElement('div');
   cell.className = 'cell';
+  cell.dataset.id = it.id;
   const img = document.createElement('img');
   img.alt = '';
   img.decoding = 'async';

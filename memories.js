@@ -5,6 +5,13 @@
 
 const MEM_W = 720, MEM_H = 1280, MEM_FPS = 25;
 
+function withTimeout(promise, ms, fallback){
+  return Promise.race([
+    promise,
+    new Promise(res => setTimeout(() => res(fallback), ms))
+  ]);
+}
+
 const MEM_TEMPLATES = [
   { id: 'memories', name: 'ذكريات', per: 1.8, zoom: 0.12, fade: 0.55, slide: 0, title: 'ذكرياتنا' },
   { id: 'fast', name: 'سريع', per: 1.1, zoom: 0, fade: 0.18, slide: 1, title: '' },
@@ -134,6 +141,11 @@ function drawCover(ctx, bmp, scale, alpha, dx){
 
 async function makeMemoriesVideo(){
   if (mem.busy) return;
+  try { await makeMemoriesVideoInner(); } finally { mem.busy = false; try { memEl('memMakeBtn').disabled = false; } catch (e) {} }
+}
+
+async function makeMemoriesVideoInner(){
+  if (mem.busy) return;
   const chosen = mem.items.map(id => state.items.find(x => x.id === id)).filter(Boolean);
   if (chosen.length < 3) { toast('اختار ٣ صور على الأقل.'); return; }
   if (!window.MediaRecorder) { modalInfo('المتصفح ده مش قادر يعمل فيديو. جرّب تفتح التطبيق من سفاري.', 'مش ممكن'); return; }
@@ -154,7 +166,9 @@ async function makeMemoriesVideo(){
     if (mem.audio) {
       prog.textContent = 'بجهز الموسيقى...';
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const buf = await audioCtx.decodeAudioData(await mem.audio.arrayBuffer());
+      const ab = await mem.audio.arrayBuffer();
+      const buf = await withTimeout(audioCtx.decodeAudioData(ab), 6000, null);
+      if (!buf) throw new Error('audio-timeout');
       const dest = audioCtx.createMediaStreamDestination();
       audioSrc = audioCtx.createBufferSource();
       audioSrc.buffer = buf; audioSrc.loop = true;
@@ -180,11 +194,18 @@ async function makeMemoriesVideo(){
     const it = chosen[i];
     try {
       const src = it.display || it.thumb || it.blob;
-      const bmp = await createImageBitmap(src);
+      const bmp = await withTimeout(createImageBitmap(src), 8000, null);
       bitmaps.push(bmp);
     } catch (e) { bitmaps.push(null); }
   }
 
+  if (!bitmaps.some(Boolean)) {
+    mem.busy = false;
+    memEl('memMakeBtn').disabled = false;
+    prog.textContent = '';
+    modalInfo('الصور دي مش قادرة تتقرا على التليفون. جرّب صور تانية.', 'مش ممكن');
+    return;
+  }
   rec.start(250);
   if (audioSrc) { try { await audioCtx.resume(); audioSrc.start(); } catch (e) {} }
 
@@ -193,6 +214,7 @@ async function makeMemoriesVideo(){
   const start = performance.now();
   let shown = -1;
 
+  const hardStop = setTimeout(() => { try { rec.stop(); } catch (e) {} }, total + 15000);
   await new Promise(resolve => {
     function frame(){
       const now = performance.now() - start;
@@ -231,8 +253,9 @@ async function makeMemoriesVideo(){
     requestAnimationFrame(frame);
   });
 
+  clearTimeout(hardStop);
   try { rec.stop(); } catch (e) {}
-  await done;
+  await withTimeout(done, 8000, null);
   if (audioSrc) { try { audioSrc.stop(); } catch (e) {} }
   if (audioCtx) { try { await audioCtx.close(); } catch (e) {} }
   bitmaps.forEach(b => { if (b && b.close) b.close(); });
