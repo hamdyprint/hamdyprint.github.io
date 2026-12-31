@@ -360,7 +360,9 @@ body.selecting .toolbar{opacity:.45}
 .dup{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .dup-sum{font-size:12.5px;color:var(--muted);margin:2px 2px 14px;line-height:1.7}
 .dup-group{margin-bottom:14px}
-.dup-tile{cursor:pointer}
+.dup-row{flex-wrap:wrap;gap:8px;overflow:visible}
+.dup-tile{cursor:pointer;width:calc((100% - 16px)/3);max-width:none}
+.dup-tile img{height:auto;aspect-ratio:1/1;max-height:none}
 .dup-tile.is-keep{cursor:default}
 .dup-badge{position:absolute;top:8px;right:8px;padding:3px 8px;border-radius:99px;
   font-size:11px;color:var(--muted);background:rgba(20,14,12,.55);backdrop-filter:blur(8px);
