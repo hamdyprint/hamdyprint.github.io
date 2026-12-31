@@ -30,7 +30,7 @@ function buildMemoriesUI(){
   sec.innerHTML = ''
     + '<header class="topbar"><div class="topbar-row">'
     + '<button id="memClose" class="icon-btn" aria-label="رجوع"><svg><use href="#i-close"/></svg></button>'
-    + '<span class="app-name">فيديو ذكريات</span></div>'
+    + '<span class="app-name">ريلز</span></div>'
     + '<p class="app-sub" id="memCount">اختار من ٣ لـ ٢٠ صورة</p></header>'
     + '<div class="mem-body">'
     + '<div id="memGrid" class="mem-grid"></div>'
@@ -66,15 +66,30 @@ function buildMemoriesUI(){
   memEl('memAgainBtn').onclick = () => { memEl('memResult').classList.add('hidden'); };
 }
 
-function openMemories(){
+async function loadReels(){
+  try { const ids = await metaGet('reels', []); mem.items = Array.isArray(ids) ? ids.filter(Boolean) : []; }
+  catch (e) { mem.items = []; }
+}
+
+async function saveReels(){
+  try { await metaSet('reels', mem.items.slice()); } catch (e) {}
+}
+
+async function addToReels(ids){
+  await loadReels();
+  for (const id of ids) if (mem.items.indexOf(id) < 0) mem.items.push(id);
+  if (mem.items.length > 60) mem.items = mem.items.slice(0, 60);
+  await saveReels();
+}
+
+async function openMemories(){
   buildMemoriesUI();
-  mem.items = [];
+  await loadReels();
   memEl('memResult').classList.add('hidden');
   memEl('memProgress').textContent = '';
   memEl('memAudioName').textContent = mem.audio ? ('الموسيقى: ' + (mem.audio.name || 'ملف')) : 'من غير موسيقى';
   drawMemGrid();
   drawMemTemplates();
-  memEl('memCount').textContent = 'اختار من ٣ لـ ٢٠ صورة';
   memEl('memView').classList.remove('hidden');
 }
 
@@ -86,23 +101,34 @@ function closeMemories(){
 function drawMemGrid(){
   const grid = memEl('memGrid');
   grid.innerHTML = '';
-  const photos = state.items.filter(i => i.kind === 'photo' && i.blob && !i.broken).slice(0, 400);
-  for (const it of photos) {
+  const chosen = mem.items.map(id => state.items.find(x => x.id === id)).filter(Boolean);
+  memEl('memCount').textContent = chosen.length
+    ? (chosen.length + ' صورة في الريلز — دوس على أي صورة تشيلها')
+    : 'الريلز فاضي. من الشبكة: دوس «تحديد»، اختار صور، وبعدين «أضف للريلز».';
+  if (!chosen.length) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.style.gridColumn = '1 / -1';
+    p.textContent = 'مفيش صور هنا لسه.';
+    grid.appendChild(p);
+    return;
+  }
+  for (const it of chosen) {
     const cell = document.createElement('div');
-    cell.className = 'mem-cell' + (mem.items.indexOf(it.id) >= 0 ? ' on' : '');
+    cell.className = 'mem-cell on';
     const img = document.createElement('img');
     img.loading = 'lazy';
     if (it.thumb) img.src = URL.createObjectURL(it.thumb);
     else if (it.blob) img.src = URL.createObjectURL(it.blob);
     const tick = document.createElement('span');
     tick.className = 'mem-tick';
-    tick.textContent = mem.items.indexOf(it.id) >= 0 ? String(mem.items.indexOf(it.id) + 1) : '';
+    tick.textContent = String(mem.items.indexOf(it.id) + 1);
     cell.appendChild(img);
     cell.appendChild(tick);
-    cell.onclick = () => {
+    cell.onclick = async () => {
       const at = mem.items.indexOf(it.id);
       if (at >= 0) mem.items.splice(at, 1);
-      else if (mem.items.length < 20) mem.items.push(it.id);
+      await saveReels();
       drawMemGrid();
     };
     grid.appendChild(cell);

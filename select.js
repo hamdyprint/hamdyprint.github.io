@@ -12,7 +12,7 @@ function selCell(){
   b.querySelector('.sel-count').textContent = selIds.length ? (selIds.length + ' مختارة') : 'اختار صور';
   b.querySelector('.sel-del').disabled = !selIds.length;
   b.querySelector('.sel-share').disabled = !selIds.length;
-  b.querySelector('.sel-reel').disabled = selIds.length < 3;
+  b.querySelector('.sel-reel').disabled = !selIds.length;
 }
 
 function selPaint(){
@@ -83,15 +83,12 @@ async function selShare(){
   toast('المشاركة مش متاحة هنا. امسك الصورة في الشبكة وشاركها واحدة واحدة.');
 }
 
-function selToReels(){
-  if (selIds.length < 3) { toast('اختار ٣ صور على الأقل للريلز.'); return; }
+async function selToReels(){
+  if (!selIds.length) { toast('اختار صور الأول.'); return; }
   const ids = selIds.slice();
   setSelMode(false);
-  openMemories();
-  mem.items = ids.slice(0, 20);
-  drawMemGrid();
-  document.getElementById('memCount').textContent = ids.length + ' صورة مختارة';
-  try { document.getElementById('memMakeBtn').scrollIntoView({ block: 'center' }); } catch (e) {}
+  await addToReels(ids);
+  toast('اتضافوا للريلز (' + ids.length + ').');
 }
 
 function buildSelBar(){
@@ -102,7 +99,7 @@ function buildSelBar(){
   bar.innerHTML = ''
     + '<span class="sel-count">اختار صور</span>'
     + '<button class="sel-btn sel-share" disabled>مشاركة</button>'
-    + '<button class="sel-btn sel-reel" disabled>ريلز</button>'
+    + '<button class="sel-btn sel-reel" disabled>أضف للريلز</button>'
     + '<button class="sel-btn danger sel-del" disabled>حذف</button>'
     + '<button class="sel-btn ghost sel-cancel">إلغاء</button>';
   document.body.appendChild(bar);
