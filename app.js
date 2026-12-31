@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 58;
+const APP_VERSION = 59;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -376,11 +376,12 @@ async function runImport(kind, list, doOne, extraNotes){
   for (let i = 0; i < list.length; i++) {
     try { await doOne(list[i]); ok++; }
     catch (e) { reasons[importErrorKind(e)] = (reasons[importErrorKind(e)] || 0) + 1; }
-      await mark({ kind: kind, total: list.length, done: i + 1, ok: ok, at: Date.now() });
+    await mark({ kind: kind, total: list.length, done: i + 1, ok: ok, at: Date.now() });
     const bad = reasons.quota + reasons.image + reasons.other;
-    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + (bad ? ' · ' + bad + ' مش اتضاف' : ''));
-    /* a real pause every few files, so a long batch cannot starve the phone */
-    await new Promise(r => setTimeout(r, ((i + 1) % 4 === 0) ? 120 : 0));
+    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + ' · اتضاف ' + ok + (bad ? ' · فشل ' + bad : ''));
+    /* a real pause every few files, so sixty in one go cannot starve the phone */
+    const pause = ((i + 1) % 20 === 0) ? 500 : (((i + 1) % 5 === 0) ? 150 : 0);
+    await new Promise(r => setTimeout(r, pause));
   }
   await mark(null);
   window.__importing = false;
@@ -393,8 +394,7 @@ async function runImport(kind, list, doOne, extraNotes){
   } catch (e) {}
   const notes = importNotes(word, reasons, await storageRoom());
   if (extraNotes && extraNotes.length) notes.unshift(extraNotes.join(' '));
-  if (notes.length) modalInfo(notes.join(' '), null, () => backupAfterImport(ok));
-  else backupAfterImport(ok);
+  return { ok: ok, reasons: reasons, notes: notes };
 }
 
 /* if the app was closed in the middle of an import, say so instead of nothing */
@@ -405,7 +405,8 @@ async function reportInterruptedImport(){
     await metaSet('importState', null);
     if ((st.done || 0) >= st.total) return;
     const word = st.kind === 'video' ? 'فيديو' : 'صورة';
-    modalInfo('آخر مرة كنت بتضيف ' + st.total + ' ' + word + ' ووقف عند ' + (st.done || 0) + '، واتضاف منهم ' + (st.ok || 0) + '. التطبيق قفل في النص، غالبًا لأن التليفون كان مشغول. جرب ضيف الباقي على دفعات أصغر.', 'الإضافة اللي فاتت');
+    const left = Math.max(0, st.total - (st.done || 0));
+    modalInfo('آخر مرة كنت بتضيف ' + st.total + ' ' + word + ' ووقف عند ' + (st.done || 0) + '، واتضاف منهم ' + (st.ok || 0) + '، وفاضل ' + left + '. التطبيق قفل في النص، غالبًا لأن التليفون كان مشغول. اختار نفس الصور تاني وضيفها: اللي اتضاف مش هيتكرر.', 'الإضافة اللي فاتت');
   } catch (e) {}
 }
 
@@ -418,6 +419,104 @@ async function reportLostPicker(){
     if (Date.now() - at > 30 * 60 * 1000) return;
     modalInfo('يبدو إن التطبيق اتقفل وانت بتختار الصور، فالاختيار راح قبل ما يوصل. جرب تختار دفعة أصغر (١٠ إلى ٢٠) وارجع للتطبيق على طول.', 'الصور ماتضافتش');
   } catch (e) {}
+}
+
+/* a fingerprint of the photo's bytes, so the same photo is never added twice */
+async function fileHash(file){
+  try {
+    if (!(self.crypto && crypto.subtle && file && file.size && file.size <= 64 * 1024 * 1024)) return null;
+    const buf = await file.arrayBuffer();
+    const d = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(d)).map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return null; }
+}
+
+/* what is already in the album, by fingerprint, and by name+size for older photos */
+function knownKeys(){
+  const set = new Set();
+  for (const it of state.items) {
+    if (it.hash) set.add(it.hash);
+    else if (it.origSize && it.name) set.add('n:' + it.origSize + ':' + it.name);
+  }
+  return set;
+}
+
+async function addOnePhoto(f, hash){
+  const head = await f.slice(0, 128 * 1024).arrayBuffer();
+  const exifTs = exifDateFromJpeg(head);
+  const gps = exifGpsFromJpeg(head);
+  const takenAt = exifTs || f.lastModified || Date.now();
+  const c = await compressImage(f);
+  await dbPut('items', {
+    id: uid(), kind: 'photo', takenAt,
+    dateSource: exifTs ? 'exif' : 'file',
+    lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
+    blob: c.blob, thumb: c.thumb, w: c.w, h: c.h,
+    origW: c.origW, origH: c.origH,
+    origSize: f.size, size: c.blob.size, mime: f.type || '',
+    hash: hash || null, noThumb: !!c.noDecode,
+    createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
+  });
+}
+
+async function importPhotos(files){
+  const all = Array.from(files || []);
+  if (!all.length) return;
+  const list = all.filter(looksLikePhoto);
+  if (!list.length) {
+    modalInfo('الملفات اللي اخترتها مش صور. لو بتختار من الآيفون، اختار من تطبيق «صور» نفسه مش من «الملفات».', 'مش عارف أضيفها');
+    return;
+  }
+  const room = await storageRoom();
+  const incoming = list.reduce((s, f) => s + (f.size || 0), 0);
+  if (room && room.left != null && incoming > room.left) {
+    modalInfo('المساحة الفاضية على التليفون ' + bytesLabel(room.left) + '، والصور اللي اخترتها ' + bytesLabel(incoming) + '، فمش هتكفي كلها. اعمل نسخة احتياطية، وبعدين امسح شوية من الألبوم، أو ضيفهم على دفعات.', 'المساحة مش كفاية');
+    return;
+  }
+
+  /* sort out what is new and what he already has, before anything is written */
+  showProgress('بفحص الصور...');
+  updateProgress(0, list.length, 'بفحص ' + list.length + ' صورة...');
+  const known = knownKeys(), seen = new Set();
+  const fresh = [], dupes = [];
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    const h = await fileHash(f);
+    const key = h || ('n:' + f.size + ':' + (f.name || ''));
+    if (known.has(key) || seen.has(key)) dupes.push({ file: f, hash: h });
+    else { seen.add(key); fresh.push({ file: f, hash: h }); }
+    if ((i + 1) % 10 === 0) updateProgress(i + 1, list.length, 'بفحص ' + (i + 1) + ' من ' + list.length + '...');
+  }
+  hideProgress();
+
+  const hashOf = new Map(fresh.map(x => [x.file, x.hash]));
+  let res = { ok: 0, reasons: { quota: 0, image: 0, other: 0 }, notes: [] };
+  if (fresh.length) {
+    res = await runImport('photo', fresh.map(x => x.file), (f) => addOnePhoto(f, hashOf.get(f)));
+  } else {
+    try { await loadData(); renderAll(); await renderAbout(); } catch (e) {}
+  }
+
+  const notes = res.notes.slice();
+  if (dupes.length) {
+    notes.push(dupes.length + ' صورة من اللي اخترتهم موجودة عندك في الألبوم بالفعل، فمش هتضاف تاني.');
+  }
+  if (!notes.length) { backupAfterImport(res.ok); return; }
+  const actions = [];
+  if (dupes.length) {
+    actions.push({ label: 'ضيفهم برضه', style: 'soft', onClick: () => addDuplicates(dupes) });
+  }
+  actions.push({ label: 'تمام', style: 'primary', onClick: () => backupAfterImport(res.ok) });
+  modalOpen({ title: 'خلي بالك', bodyHtml: '<p class="tiny">' + esc(notes.join(' ')) + '</p>', actions: actions });
+}
+
+/* he said add them anyway */
+async function addDuplicates(dupes){
+  const files = dupes.map(d => d.file);
+  const hashOf = new Map(dupes.map(d => [d.file, d.hash]));
+  const res = await runImport('photo', files, (f) => addOnePhoto(f, hashOf.get(f)));
+  if (res.notes.length) modalInfo(res.notes.join(' '), null, () => backupAfterImport(res.ok));
+  else backupAfterImport(res.ok);
 }
 
 async function importPhotos(files){
