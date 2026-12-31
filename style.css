@@ -365,7 +365,7 @@ body.selecting .toolbar{opacity:.45}
 .dup-tile img{height:auto;aspect-ratio:1/1;max-height:none}
 .dup-tile.is-keep{cursor:default}
 .dup-badge{position:absolute;top:8px;right:8px;padding:3px 8px;border-radius:99px;
-  font-size:11px;color:var(--muted);background:rgba(20,14,12,.55);backdrop-filter:blur(8px);
+  font-size:11px;color:#fff;background:rgba(20,14,12,.62);backdrop-filter:blur(8px);
   -webkit-backdrop-filter:blur(8px)}
 .dup-badge.orig{color:#fff;background:color-mix(in srgb,var(--accent) 80%, transparent)}
 .dup-tick{position:absolute;bottom:8px;right:8px;width:24px;height:24px;border-radius:50%;
