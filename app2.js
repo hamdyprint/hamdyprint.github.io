@@ -224,8 +224,9 @@ function openReels(list, startId){
       img.alt = '';
       img.decoding = 'async';
       img.onerror = () => {
-        img.style.background = 'linear-gradient(135deg,#4a2b3a,#2a1620)';
+        img.style.background = 'linear-gradient(135deg,#2a1a22,#16100f)';
         img.removeAttribute('src');
+        try { markMissing(sec, reelList[reelIdx] && reelList[reelIdx].id === it.id ? it : it); } catch (e) {}
       };
       sec.appendChild(img);
     } else {
@@ -265,6 +266,22 @@ function viewerSource(it){
   return null;
 }
 
+/* a photo whose bytes never landed says so, and can be removed on the spot */
+function markMissing(sec, it){
+  if (!sec || sec.querySelector('.missing-note')) return;
+  const box = document.createElement('div');
+  box.className = 'missing-note';
+  const t = document.createElement('p');
+  t.textContent = 'الصورة دي مش موجودة في التطبيق';
+  const b = document.createElement('button');
+  b.className = 'btn danger';
+  b.textContent = 'امسحها من الألبوم';
+  b.onclick = () => removeBrokenItem(it);
+  box.appendChild(t);
+  box.appendChild(b);
+  sec.appendChild(box);
+}
+
 function fillViewer(){
   const feed = $('reelsFeed');
   const secs = feed.querySelectorAll('.reel');
@@ -287,7 +304,7 @@ function fillViewer(){
       if (!img.getAttribute('src')) {
         const src = viewerSource(it);
         if (src) img.src = URL.createObjectURL(src);
-        else img.style.background = 'linear-gradient(135deg,#4a2b3a,#2a1620)';
+        else { img.style.background = 'linear-gradient(135deg,#2a1a22,#16100f)'; markMissing(secs[i], it); }
       }
     } else if (i < lo - 4 || i > hi + 4) {
       const cur = img.getAttribute('src');
@@ -1051,6 +1068,7 @@ function wire(){
 
   $('backupChip').onclick = () => { state.tab = 'backup'; renderTabs(); renderBackupLine(); };
   $('dupChip').onclick = openDupView;
+  $('checkBrokenBtn').onclick = checkBroken;
   $('dupClose').onclick = () => $('dupView').classList.add('hidden');
   $('sheet').onclick = (e) => { if (e.target.id === 'sheet') closeSheet(); };
   $('modal').onclick = (e) => { if (e.target.id === 'modal' && !modalLocked) closeModal(); };

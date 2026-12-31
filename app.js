@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 70;
+const APP_VERSION = 71;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -177,6 +177,9 @@ document.addEventListener('visibilitychange', () => {
 async function loadData(){
   const rows = await dbAll('items');
   const items = (rows || []).filter(it => it && it.id && it.kind);
+  for (const it of items) {
+    it.broken = !it.blob || (it.blob.size || 0) === 0;
+  }
   items.sort((a, b) => (b.takenAt || 0) - (a.takenAt || 0));
   state.items = items;
   try { state.folders = (await dbAll('albums')).filter(f => f && f.createdAt).sort((a, b) => a.createdAt - b.createdAt); }
@@ -638,6 +641,36 @@ async function ensureDisplay(it){
   } finally { displayBusy.delete(it.id); }
 }
 
+/* ---------- a row whose bytes never landed ---------- */
+function brokenItems(){
+  return state.items.filter(it => it.broken || !it.blob || (it.blob.size || 0) === 0);
+}
+
+async function checkBroken(){
+  const line = $('brokenLine');
+  if (!line) return;
+  const bad = brokenItems();
+  if (!bad.length) {
+    line.textContent = 'كل الصور سليمة، مفيش حاجة ناقصة.';
+    return;
+  }
+  const names = bad.slice(0, 3).map(it => it.name || 'صورة').join('، ');
+  line.textContent = 'فيه ' + bad.length + ' صورة ناقصة: ' + names + (bad.length > 3 ? ' وغيرها' : '') + '.';
+  modalOpen({
+    title: 'صور ناقصة',
+    bodyHtml: '<p class="note">' + esc(bad.length + ' صورة في الألبوم بياناتها مش كاملة، يعني مش هتفتح. صورك الأصلية في تطبيق «صور» سليمة، فامسح الدولاب هنا وضيفهم تاني.') + '</p>',
+    actions: [
+      { label: 'امسح الناقص (' + bad.length + ')', style: 'danger', onClick: async () => {
+          for (const it of bad) { try { await dbDel('items', it.id); } catch (e) {} }
+          await loadData(); renderAll();
+          line.textContent = 'اتمسح ' + bad.length + ' سطر ناقص. ضيف الصور تاني من تطبيق صور.';
+          toast('اتمسحوا.');
+      } },
+      { label: 'سيبهم', style: 'ghost' }
+    ]
+  });
+}
+
 /* ---------- duplicates, side by side ---------- */
 function dupGroups(){
   const map = new Map();
@@ -655,6 +688,13 @@ function renderDupChip(){
   const extra = dupGroups().reduce((a, g) => a + g.length - 1, 0);
   chip.classList.toggle('hidden', extra === 0);
   chip.textContent = 'صور مكررة (' + extra + ')';
+}
+
+async function removeBrokenItem(it){
+  try { await dbDel('items', it.id); } catch (e) {}
+  await loadData(); renderAll();
+  $('reelsView').classList.add('hidden');
+  toast('اتمسحت. ضيفها تاني من تطبيق صور.');
 }
 
 async function openDupView(){
@@ -713,6 +753,7 @@ async function openDupView(){
 }
 
 async function addOnePhoto(f, hash){
+  if (!f || !f.size) throw new Error('empty-file');
   const head = await f.slice(0, 128 * 1024).arrayBuffer();
   const exifTs = exifDateFromJpeg(head);
   const gps = exifGpsFromJpeg(head);

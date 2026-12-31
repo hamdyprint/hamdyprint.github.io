@@ -280,3 +280,10 @@ main{flex:1;padding:8px 20px 24px}
   border-radius:99px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
   font-family:inherit;cursor:pointer}
 #dupChip{margin:0 0 10px}
+
+/* ---------- a photo that is not really there ---------- */
+.missing-note{position:absolute;inset:auto 0 0 0;top:0;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;
+  background:linear-gradient(180deg,rgba(0,0,0,.35),rgba(0,0,0,.65));z-index:2}
+.missing-note p{color:#fff;font-size:16px;line-height:1.7}
+.missing-note .btn{width:auto;padding:10px 18px}
