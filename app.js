@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 61;
+const APP_VERSION = 62;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -128,7 +128,7 @@ async function unlockApp(){
   setTimeout(reportInterruptedImport, 1200);
   setTimeout(reportLostPicker, 1600);
   setTimeout(() => checkForUpdate(false), 2400);
-  setTimeout(() => { queueCount().then(n => { if (n > 0) { updateQueueLine(n); processQueue(); } }); }, 2000);
+  setTimeout(() => { kickQueue(); }, 2500);
   try { await renderAbout(); } catch (e) {}
   setTimeout(maybeAutoBackup, 900);
 }
@@ -157,6 +157,7 @@ async function loadData(){
   try { state.folders = (await dbAll('albums')).filter(f => f && f.createdAt).sort((a, b) => a.createdAt - b.createdAt); }
   catch (e) { state.folders = []; }
   if (state.folderId && !state.folders.some(f => f.id === state.folderId)) state.folderId = null;
+  try { kickQueue(); } catch (e) {}
 }
 
 /* the gallery shows everything unless he has opened one of his own folders */
@@ -529,6 +530,12 @@ async function queueFiles(files, kind){
 }
 
 let queueBusy = false;
+async function kickQueue(){
+  if (queueBusy) return;
+  let n = 0;
+  try { n = await queueCount(); } catch (e) { return; }
+  if (n > 0) { updateQueueLine(n); processQueue(); }
+}
 async function queueCount(){
   try { return (await dbAll('queue')).length; } catch (e) { return 0; }
 }
