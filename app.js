@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 66;
+const APP_VERSION = 67;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -241,13 +241,15 @@ function renderTimeline(){
 
 function layoutGrid(){
   if (!vgrid) return;
-  const w = vgrid.host.clientWidth || window.innerWidth;
+  /* the host must take its final width before anything is measured: the photos
+     are exactly the size they were before, edge to edge */
+  vgrid.host.style.position = 'relative';
+  vgrid.host.style.margin = '0 -20px';
+  const w = vgrid.host.getBoundingClientRect().width || window.innerWidth;
   vgrid.cellW = Math.max(60, (w - vgrid.gap * (vgrid.cols - 1)) / vgrid.cols);
   vgrid.cellH = vgrid.cellW;
   const rows = Math.ceil(vgrid.list.length / vgrid.cols);
   vgrid.host.style.height = Math.max(0, rows * vgrid.cellH + (rows - 1) * vgrid.gap) + 'px';
-  vgrid.host.style.position = 'relative';
-  vgrid.host.style.margin = '0 -20px';
   for (const [i, cell] of vgrid.cells) placeCell(cell, i);
 }
 
@@ -577,7 +579,7 @@ async function ensureDisplay(it){
   try {
     const d = await makeDisplay(it.blob);
     it.display = d || null;
-    if (d) { try { await dbPut('items', it); } catch (e) {} }
+    try { await dbPut('items', it); } catch (e) {}
   } finally { displayBusy.delete(it.id); }
 }
 
