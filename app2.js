@@ -244,15 +244,20 @@ function openReels(list, startId){
   bindViewer();
 }
 
-/* ---------- viewer: one simple model, no fighting gestures ----------
-   normal size: left / right change photo, pulling down leaves, double tap zooms
-   zoomed:      one finger drags the photo anywhere, and nothing else happens       */
+/* ---------- viewer: the iPhone Photos model ----------
+   one finger, whole photo:  left / right changes photo, pulling down leaves
+   one finger, zoomed:       drags the photo anywhere, easing to a stop at its own edges
+   two fingers:              pinch to zoom in and out around the fingers, and slide to move it
+   double tap:               zooms in where he tapped; double tap again gives the whole photo */
 
 let vDrag = 0, hDrag = 0, vScale = 1, zoomed = false, zoomScale = 1, panX = 0, panY = 0, lastTapAt = 0, zoomOX = 50, zoomOY = 50;
+let zoomAnimT = 0, momRun = 0;
+
+const VIEW_MAX_Z = 5, VIEW_DBL_Z = 2.2, VIEW_EASE = 'cubic-bezier(.22,.61,.36,1)';
 
 function paintViewer(animate){
   const feed = $('reelsFeed');
-  feed.style.transition = animate ? 'transform .28s cubic-bezier(.22,.61,.36,1)' : 'none';
+  feed.style.transition = animate ? 'transform .3s ' + VIEW_EASE : 'none';
   feed.style.transform = 'translate3d(calc(' + (-reelIdx * 100) + '% + ' + hDrag + 'px), ' + vDrag + 'px, 0) scale(' + vScale + ')';
   feed.querySelectorAll('video').forEach((v, i) => { if (i !== reelIdx) v.pause(); });
 }
@@ -262,48 +267,102 @@ function currentPhoto(){
   return sec ? sec.querySelector('img') : null;
 }
 
-/* how far the photo may be pushed before its own edge would leave the screen */
-function panLimits(){
+/* the photo as it sits on the screen, whole, before any zoom */
+function fitBox(){
   const el = currentPhoto();
-  if (!el) return { mx: 0, my: 0 };
+  if (!el) return null;
   const sec = el.parentElement;
   const bw = sec.clientWidth, bh = sec.clientHeight;
   const ar = (el.naturalWidth && el.naturalHeight) ? (el.naturalWidth / el.naturalHeight) : (bw / bh);
   let w0 = bw, h0 = bw / ar;
   if (h0 > bh) { h0 = bh; w0 = bh * ar; }
-  return { mx: Math.max(0, (w0 * zoomScale - bw) / 2), my: Math.max(0, (h0 * zoomScale - bh) / 2) };
+  return { bw, bh, w0, h0 };
+}
+
+/* how far the photo may be pushed before its own edge would leave the screen */
+function panLimits(s){
+  const f = fitBox();
+  if (!f) return { mx: 0, my: 0 };
+  if (s == null) s = zoomScale;
+  return { mx: Math.max(0, (f.w0 * s - f.bw) / 2), my: Math.max(0, (f.h0 * s - f.bh) / 2) };
 }
 
 function paintZoom(){
   const el = currentPhoto();
   if (!el) return;
-  el.style.transform = 'translate(' + panX + 'px, ' + panY + 'px) scale(' + zoomScale + ')';
+  el.style.transformOrigin = '50% 50%';
+  el.style.transform = 'translate3d(' + panX + 'px,' + panY + 'px,0) scale(' + zoomScale + ')';
+}
+
+function setZoom(s, px, py){
+  zoomScale = s; panX = px; panY = py; zoomed = s > 1.004;
+  paintZoom();
+}
+
+function animateZoom(s, px, py, ms){
+  const el = currentPhoto();
+  if (!el) return;
+  el.style.transition = 'transform ' + (ms || 300) + 'ms ' + VIEW_EASE;
+  setZoom(s, px, py);
+  clearTimeout(zoomAnimT);
+  zoomAnimT = setTimeout(() => { const e = currentPhoto(); if (e) e.style.transition = 'none'; }, (ms || 300) + 40);
+}
+
+/* back inside the edges, or back to the whole photo, without a jump */
+function settleZoom(){
+  const s = Math.min(VIEW_MAX_Z, Math.max(1, zoomScale));
+  const lim = panLimits(s);
+  const px = Math.max(-lim.mx, Math.min(lim.mx, panX));
+  const py = Math.max(-lim.my, Math.min(lim.my, panY));
+  if (Math.abs(s - zoomScale) > 0.003 || Math.abs(px - panX) > 0.5 || Math.abs(py - panY) > 0.5) animateZoom(s, px, py, 300);
+  else { zoomScale = s; zoomed = s > 1.004; paintZoom(); }
+}
+
+/* let go while zoomed and the photo keeps going a little, like Photos */
+function stopMomentum(){ momRun++; }
+
+function momentum(vx, vy){
+  stopMomentum();
+  const myRun = momRun;
+  let mx = vx * 16.7, my = vy * 16.7;
+  const step = () => {
+    if (myRun !== momRun) return;
+    mx *= 0.94; my *= 0.94;
+    if (Math.abs(mx) < 0.4 && Math.abs(my) < 0.4) return;
+    const lim = panLimits(zoomScale);
+    panX = Math.max(-lim.mx, Math.min(lim.mx, panX + mx));
+    panY = Math.max(-lim.my, Math.min(lim.my, panY + my));
+    if ((panX <= -lim.mx && mx < 0) || (panX >= lim.mx && mx > 0)) mx = 0;
+    if ((panY <= -lim.my && my < 0) || (panY >= lim.my && my > 0)) my = 0;
+    paintZoom();
+    if (mx || my) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 function viewerZoom(on, tapX, tapY){
-  zoomScale = on ? 2.2 : 1;
-  panX = 0; panY = 0;
-  zoomed = !!on;
+  if (!on) { animateZoom(1, 0, 0, 300); return; }
   const el = currentPhoto();
   if (!el) return;
-  if (on && tapX != null && tapY != null) {
-    /* zoom towards the spot he tapped, the way Photos does */
-    const box = el.getBoundingClientRect();
-    zoomOX = Math.min(100, Math.max(0, ((tapX - box.left) / Math.max(1, box.width)) * 100));
-    zoomOY = Math.min(100, Math.max(0, ((tapY - box.top) / Math.max(1, box.height)) * 100));
-  } else {
-    zoomOX = 50; zoomOY = 50;
-  }
-  el.style.transformOrigin = zoomOX + '% ' + zoomOY + '%';
-  el.style.transition = 'transform .22s ease';
-  paintZoom();
-  setTimeout(() => { if (el) el.style.transition = 'none'; }, 240);
+  const box = el.parentElement.getBoundingClientRect();
+  const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+  const s = VIEW_DBL_Z;
+  const ox = (tapX == null ? cx : tapX) - cx, oy = (tapY == null ? cy : tapY) - cy;
+  const lim = panLimits(s);
+  const px = Math.max(-lim.mx, Math.min(lim.mx, ox * (1 - s)));
+  const py = Math.max(-lim.my, Math.min(lim.my, oy * (1 - s)));
+  animateZoom(s, px, py, 300);
 }
 
 function viewerGoTo(i){
   const n = reelList.length;
-  reelIdx = Math.min(n - 1, Math.max(0, i));
-  vDrag = 0; hDrag = 0;
+  const next = Math.min(n - 1, Math.max(0, i));
+  if (next !== reelIdx) {
+    const el = currentPhoto();
+    if (el) el.style.transition = 'none';
+  }
+  reelIdx = next;
+  vDrag = 0; hDrag = 0; vScale = 1;
   paintViewer(true);
 }
 
@@ -324,35 +383,103 @@ function viewerExitDown(){
 
 function bindViewer(){
   const feed = $('reelsFeed');
-  if (feed.dataset.v) return;
-  feed.dataset.v = '1';
+  if (feed.dataset.v === '2') return;
+  feed.dataset.v = '2';
   const view = $('reelsView');
-  const FLIP = 45, EXIT = 70;
-  let sx = 0, sy = 0, dx = 0, dy = 0, down = false, t0 = 0, startPanX = 0, startPanY = 0, lastX = 0, lastY = 0;
+  view.addEventListener('gesturestart', (e) => e.preventDefault());
+
+  const FLIP_D = 30, FLIP_V = 0.3, EXIT_D = 64, TAP_MOVE = 14;
+  let pts = new Map();
+  let mode = null, pinch = null, pinchJustEnded = false;
+  let sx = 0, sy = 0, dx = 0, dy = 0, t0 = 0;
+  let startPanX = 0, startPanY = 0, lastX = 0, lastY = 0, lastT = 0, vx = 0, vy = 0;
+
+  const centre = () => {
+    const el = currentPhoto();
+    const sec = el ? el.parentElement : feed.querySelector('.reel');
+    const r = sec ? sec.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+  };
+
+  const two = () => {
+    const a = [...pts.values()];
+    const mx = (a[0].x + a[1].x) / 2, my = (a[0].y + a[1].y) / 2;
+    return { x: mx, y: my, d: Math.max(1, Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y)) };
+  };
+
+  function startPinch(){
+    if (pts.size < 2) return;
+    stopMomentum();
+    const m = two(), c = centre();
+    pinch = { d0: m.d, m0x: m.x, m0y: m.y, s0: zoomScale, p0x: panX, p0y: panY, cx: c.cx, cy: c.cy };
+    mode = 'pinch';
+    hDrag = 0; vDrag = 0; vScale = 1;
+    view.style.background = '';
+    const el = currentPhoto();
+    if (el) el.style.transition = 'none';
+    paintViewer(false);
+  }
 
   feed.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    down = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0; t0 = Date.now(); lastX = e.clientX; lastY = e.clientY;
-    startPanX = panX; startPanY = panY;
-    if (!zoomed) feed.style.transition = 'none';
+    stopMomentum();
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) {
+      mode = 'drag';
+      sx = e.clientX; sy = e.clientY; dx = 0; dy = 0; t0 = Date.now();
+      startPanX = panX; startPanY = panY;
+      lastX = e.clientX; lastY = e.clientY; lastT = t0; vx = 0; vy = 0;
+      feed.style.transition = 'none';
+      const el = currentPhoto();
+      if (el) el.style.transition = 'none';
+    } else if (pts.size === 2) {
+      pinchJustEnded = false;
+      startPinch();
+    }
   });
 
   feed.addEventListener('pointermove', (e) => {
-    if (!down) return;
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (mode === 'pinch' && pts.size >= 2 && pinch) {
+      const m = two();
+      let s = pinch.s0 * (m.d / pinch.d0);
+      if (s > VIEW_MAX_Z) s = VIEW_MAX_Z + (s - VIEW_MAX_Z) * 0.12;      /* gives, then stops */
+      else if (s < 1) s = Math.max(0.55, 1 - (1 - s) * 0.5);              /* shrinks with a rubber band */
+      /* keep the spot between his fingers under his fingers */
+      const ix = (pinch.m0x - pinch.cx - pinch.p0x) / pinch.s0;
+      const iy = (pinch.m0y - pinch.cy - pinch.p0y) / pinch.s0;
+      const lim = panLimits(s);
+      let px = m.x - pinch.cx - ix * s;
+      let py = m.y - pinch.cy - iy * s;
+      px = Math.max(-lim.mx, Math.min(lim.mx, px));
+      py = Math.max(-lim.my, Math.min(lim.my, py));
+      setZoom(s, px, py);
+      return;
+    }
+
+    if (mode !== 'drag' || pts.size > 1) return;
     dx = e.clientX - sx; dy = e.clientY - sy;
+    const now = Date.now(), dt = Math.max(1, now - lastT);
+    vx = (e.clientX - lastX) / dt; vy = (e.clientY - lastY) / dt;
+    lastX = e.clientX; lastY = e.clientY; lastT = now;
 
     if (zoomed) {
-      /* zoomed: the finger moves the photo itself, in every direction */
-      const lim = panLimits();
-      panX = Math.max(-lim.mx, Math.min(lim.mx, startPanX + dx));
-      panY = Math.max(-lim.my, Math.min(lim.my, startPanY + dy));
+      /* zoomed: the finger moves the photo itself, in every direction, easing at the edges */
+      const lim = panLimits(zoomScale);
+      const soft = (v, m) => (v > m ? m + (v - m) * 0.22 : (v < -m ? -m + (v + m) * 0.22 : v));
+      panX = soft(startPanX + dx, lim.mx);
+      panY = soft(startPanY + dy, lim.my);
       paintZoom();
       return;
     }
 
     if (Math.abs(dx) > Math.abs(dy)) {
       /* sideways: the photos follow the finger */
-      hDrag = dx; vDrag = 0;
+      const n = reelList.length;
+      hDrag = ((reelIdx === 0 && dx > 0) || (reelIdx === n - 1 && dx < 0)) ? dx * 0.32 : dx;
+      vDrag = 0;
       view.style.background = '';
       paintViewer(false);
     } else {
@@ -365,49 +492,79 @@ function bindViewer(){
     }
   });
 
-  const finish = (cancelled) => {
-    if (!down) return;
-    down = false;
+  function endPointer(e, cancelled){
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+
+    if (mode === 'pinch') {
+      if (pts.size >= 2) { startPinch(); return; }
+      if (pts.size === 1) {
+        /* he lifted one finger: the other keeps moving the photo, with no jump */
+        const p = [...pts.values()][0];
+        settleZoom();
+        pinch = null; mode = 'drag'; pinchJustEnded = true;
+        sx = p.x; sy = p.y; dx = 0; dy = 0; startPanX = panX; startPanY = panY;
+        lastX = p.x; lastY = p.y; lastT = Date.now(); vx = 0; vy = 0; t0 = Date.now();
+        return;
+      }
+      settleZoom();
+      pinch = null; mode = null; pinchJustEnded = true;
+      return;
+    }
+
+    if (mode !== 'drag') return;
+    mode = null;
     view.style.background = '';
     const moved = Math.max(Math.abs(dx), Math.abs(dy));
 
     /* a tap, not a swipe: two taps in a row zoom */
-    if (!cancelled && moved < 12 && Date.now() - t0 < 400) {
+    if (!cancelled && !pinchJustEnded && moved < TAP_MOVE && Date.now() - t0 < 400) {
       const now = Date.now();
       if (now - lastTapAt < 320) { viewerZoom(!zoomed, lastX, lastY); lastTapAt = 0; }
-      else { lastTapAt = now; }
+      else lastTapAt = now;
       vDrag = 0; hDrag = 0;
       if (!zoomed) paintViewer(true);
       return;
     }
+    pinchJustEnded = false;
 
     /* zoomed in: dragging only ever moves the photo, it never flips or leaves */
-    if (zoomed) return;
+    if (zoomed) {
+      const lim = panLimits(zoomScale);
+      const outside = panX < -lim.mx || panX > lim.mx || panY < -lim.my || panY > lim.my;
+      if (Math.abs(vx) > 0.18 || Math.abs(vy) > 0.18) momentum(vx, vy);
+      else if (outside) settleZoom();
+      return;
+    }
 
-    /* sideways changes the photo */
-    if (!cancelled && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) >= FLIP) {
-      viewerGoTo(reelIdx + (dx < 0 ? 1 : -1));
+    /* sideways changes the photo, on distance or on a flick */
+    const n = reelList.length;
+    const dir = dx < 0 ? 1 : -1;
+    const flick = Math.abs(vx) > FLIP_V && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy);
+    if (!cancelled && Math.abs(dx) > Math.abs(dy) && (Math.abs(dx) >= FLIP_D || flick)) {
+      if ((reelIdx === 0 && dir < 0) || (reelIdx === n - 1 && dir > 0)) { hDrag = 0; vDrag = 0; paintViewer(true); return; }
+      viewerGoTo(reelIdx + dir);
       return;
     }
 
     /* pulling down leaves the photos */
-    if (!cancelled && dy >= EXIT && Math.abs(dy) > Math.abs(dx)) {
-      viewerExitDown();
-      return;
-    }
+    if (!cancelled && dy >= EXIT_D && Math.abs(dy) > Math.abs(dx)) { viewerExitDown(); return; }
 
     /* nothing far enough: settle back */
     vDrag = 0; hDrag = 0;
     paintViewer(true);
-  };
+  }
 
-  feed.addEventListener('pointerup', () => finish(false));
-  feed.addEventListener('pointercancel', () => finish(true));
+  feed.addEventListener('pointerup', (e) => endPointer(e, false));
+  feed.addEventListener('pointercancel', (e) => endPointer(e, true));
 }
 
 function closeReels(){
   document.querySelectorAll('#reelsFeed video').forEach(v => v.pause());
-  document.querySelectorAll('#reelsFeed img').forEach(i => { i.style.transform = 'scale(1)'; i.style.transition = 'none'; });
+  stopMomentum();
+  document.querySelectorAll('#reelsFeed img').forEach(i => {
+    i.style.transformOrigin = '50% 50%'; i.style.transform = 'translate3d(0,0,0) scale(1)'; i.style.transition = 'none';
+  });
   zoomed = false; zoomScale = 1; panX = 0; panY = 0; vDrag = 0; hDrag = 0; vScale = 1;
   $('reelsView').style.background = '';
   $('reelsView').classList.add('hidden');
