@@ -341,6 +341,9 @@ main{flex:1;padding:8px 20px 24px}
 body.selecting #memoriesBtn,body.selecting #reelsBtn{opacity:.5}
 
 /* ---------- الكلام تحت الصورة ---------- */
-.reel .cap{position:absolute;left:0;right:0;bottom:calc(74px + env(safe-area-inset-bottom));
-  padding:0 22px;color:#fff;font-size:15px;line-height:1.6;text-align:center;
-  text-shadow:0 1px 10px rgba(0,0,0,.75);pointer-events:none}
+.reel .cap{position:absolute;left:0;right:0;bottom:calc(76px + env(safe-area-inset-bottom));
+  padding:0 26px;text-align:center;pointer-events:none;
+  font-family:"Geeza Pro","Al Bayan","Noto Naskh Arabic","Times New Roman",serif;
+  font-size:19px;line-height:1.8;letter-spacing:.2px;font-weight:400;
+  color:#fff8f0;text-shadow:0 2px 16px rgba(0,0,0,.85),0 1px 3px rgba(0,0,0,.55)}
+#capInput{font-family:"Geeza Pro","Al Bayan","Noto Naskh Arabic","Times New Roman",serif;font-size:17px}
