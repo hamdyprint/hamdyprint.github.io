@@ -1049,7 +1049,7 @@ function wire(){
   $('importVideoBtn').onclick = () => { markPicker(); $('videoInput').click(); };
   $('photoInput').onchange = (e) => { clearPicker(); const f = e.target.files; if (f && f.length) importPhotos(f); e.target.value = ''; };
   $('videoInput').onchange = (e) => { clearPicker(); const f = e.target.files; if (f && f.length) importVideos(f); e.target.value = ''; };
-  $('reelsBtn').onclick = () => openReels(listForView(), null);
+  $('reelsBtn').onclick = () => { try { openMemories(); } catch (e) { openReels(listForView(), null); } };
   $('newFolderBtn').onclick = newFolder;
 
   $('themeBtn').onclick = async () => {
