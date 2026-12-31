@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 68;
+const APP_VERSION = 69;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -150,6 +150,7 @@ async function unlockApp(){
   setTimeout(reportLostPicker, 1600);
   setTimeout(() => { try { checkForUpdate(); } catch (e) {} }, 3000);
   setTimeout(() => { try { kickQueue(); } catch (e) {} }, 2500);
+  setTimeout(() => { try { buildDisplaysInBackground(); } catch (e) {} }, 6000);
   window.addEventListener('scroll', scheduleGridPaint, { passive: true });
   window.addEventListener('resize', () => { if (vgrid) { layoutGrid(); paintGrid(); } });
   try { await renderAbout(); } catch (e) {}
@@ -602,6 +603,26 @@ async function makeDisplay(blob){
     c.width = c.height = 1;
     return out;
   } catch (e) { return null; }
+}
+
+/* missing display copies are built here, one photo at a time, when the app is
+   sitting idle: never while he is swiping, never while an import is running */
+let displayRunner = false;
+async function buildDisplaysInBackground(){
+  if (displayRunner || state.locked) return;
+  displayRunner = true;
+  try {
+    for (;;) {
+      if (document.hidden || window.__importing || !$('reelsView').classList.contains('hidden')) {
+        await new Promise(r => setTimeout(r, 1500));
+        continue;
+      }
+      const next = state.items.find(it => it && it.kind === 'photo' && it.display === undefined && it.blob && !it.noThumb);
+      if (!next) break;
+      try { await ensureDisplay(next); } catch (e) {}
+      await new Promise(r => setTimeout(r, 900));
+    }
+  } finally { displayRunner = false; }
 }
 
 async function ensureDisplay(it){

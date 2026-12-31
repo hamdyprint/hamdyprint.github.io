@@ -223,6 +223,10 @@ function openReels(list, startId){
       const img = document.createElement('img');
       img.alt = '';
       img.decoding = 'async';
+      img.onerror = () => {
+        img.style.background = 'linear-gradient(135deg,#4a2b3a,#2a1620)';
+        img.removeAttribute('src');
+      };
       sec.appendChild(img);
     } else {
       const v = document.createElement('video');
@@ -246,6 +250,21 @@ function openReels(list, startId){
 
 /* keep a small window of photos loaded around the current one: the next and the
    previous are already decoded before the finger gets there */
+/* what the viewer may decode: the display copy if it exists, otherwise the small
+   thumbnail (soft for a moment, but instant and cheap), and the original only
+   when it is genuinely small. Nothing is ever built while a finger is moving. */
+function viewerSource(it){
+  if (!it) return null;
+  if (it.display) return it.display;
+  const b = it.blob;
+  const px = (it.w || 0) * (it.h || 0);
+  const small = b && ((b.size || 0) < 2000000) && (px > 0 ? px <= 4000000 : true);
+  if (small) return b;
+  if (it.thumb) return it.thumb;
+  if (b && (b.size || 0) < 4000000) return b;
+  return null;
+}
+
 function fillViewer(){
   const feed = $('reelsFeed');
   const secs = feed.querySelectorAll('.reel');
@@ -265,10 +284,11 @@ function fillViewer(){
     const img = secs[i].querySelector('img');
     if (!img) continue;
     if (i >= lo && i <= hi) {
-      if (!img.getAttribute('src') && (it.display || it.blob)) {
-        img.src = URL.createObjectURL(it.display || it.blob);
+      if (!img.getAttribute('src')) {
+        const src = viewerSource(it);
+        if (src) img.src = URL.createObjectURL(src);
+        else img.style.background = 'linear-gradient(135deg,#4a2b3a,#2a1620)';
       }
-      if (it.display === undefined) ensureDisplay(it);
     } else if (i < lo - 4 || i > hi + 4) {
       const cur = img.getAttribute('src');
       if (cur) { img.removeAttribute('src'); if (cur.indexOf('blob:') === 0) URL.revokeObjectURL(cur); }
@@ -338,7 +358,9 @@ function swapSharp(on){
   const img = currentPhoto();
   const it = reelList[reelIdx];
   if (!img || !it || it.kind !== 'photo') return;
-  const want = on ? (it.blob || null) : (it.display || it.blob || null);
+  const want = on
+    ? ((it.blob && (it.blob.size || 0) < 8000000) ? it.blob : null)
+    : (it.display || it.thumb || ((it.blob && (it.blob.size || 0) < 1500000) ? it.blob : null));
   if (!want) return;
   const cur = img.getAttribute('src');
   img.src = URL.createObjectURL(want);
