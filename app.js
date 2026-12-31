@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 82;
+const APP_VERSION = 83;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -558,7 +558,11 @@ function knownKeys(){
 async function dropDeadTwin(hash){
   if (!hash) return;
   const dead = state.items.filter(it => it.broken && it.hash === hash);
-  for (const it of dead) { try { await dbDel('items', it.id); } catch (e) {} }
+  for (const it of dead) {
+    /* the words he wrote stay with the picture when it comes back */
+    try { if (it.caption) (window.__carryCaps = window.__carryCaps || []).push({ hash: hash, text: it.caption }); } catch (e) {}
+    try { await dbDel('items', it.id); } catch (e) {}
+  }
 }
 
 async function videoPoster(file){
@@ -769,8 +773,9 @@ async function addOnePhoto(f, hash){
   const takenAt = exifTs || f.lastModified || Date.now();
   const c = await compressImage(f);
   const display = c.noDecode ? null : await makeDisplay(c.blob);
+  const newId = uid();
   await dbPut('items', {
-    id: uid(), kind: 'photo', takenAt,
+    id: newId, kind: 'photo', takenAt,
     dateSource: exifTs ? 'exif' : 'file',
     lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
     blob: c.blob, thumb: c.thumb, display: display, w: c.w, h: c.h,
@@ -779,6 +784,11 @@ async function addOnePhoto(f, hash){
     hash: hash || null, noThumb: !!c.noDecode,
     createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
   });
+  const carry = (window.__carryCaps || []).find(x => hash && x.hash === hash);
+  if (carry) {
+    try { await metaSet('cap:' + newId, carry.text); } catch (e) {}
+    window.__carryCaps = (window.__carryCaps || []).filter(x => x !== carry);
+  }
 }
 
 /* ---------- adding files: store the bytes now, do the work afterwards ----------

@@ -1,32 +1,56 @@
 /* ================= كلام تحت الصورة =================
    A pencil in the viewer's bar writes a line under the photo: a name, a date,
-   anything. It is saved on the photo itself, so it is still there tomorrow. */
+   anything.
+
+   v83: the line lives in its own tiny record ('cap:' + id), NOT in the photo's
+   record. Writing the photo record again just to save a word is what lost the
+   bytes of two photos on the phone: the record came back with its words and its
+   date, and with no picture. The photo record is now written once, when the
+   picture is imported, and never again for a caption. */
 
 function capSection(){
   const secs = document.querySelectorAll('#reelsFeed .reel');
   return secs[1] || null;
 }
 
-function paintCaption(){
+async function capGet(id){
+  if (!id) return null;
+  try { const v = await metaGet('cap:' + id, null); return v || null; } catch (e) { return null; }
+}
+
+async function capPut(id, text){
+  if (!id) return false;
+  try { await metaSet('cap:' + id, text || null); return true; } catch (e) { return false; }
+}
+
+async function paintCaption(){
   const sec = capSection();
   if (!sec) return;
   const it = (typeof currentItem === 'function') ? currentItem() : null;
-  let el = sec.querySelector('.cap');
-  if (!it || !it.caption) { if (el) el.remove(); return; }
+  if (!it) { const old = sec.querySelector('.cap'); if (old) old.remove(); return; }
+  let text = it.caption || null;
+  if (!text) text = await capGet(it.id);
+  if (currentItem() !== it) return;            /* the viewer moved while we were reading */
+  const sec2 = capSection();
+  if (!sec2) return;
+  let el = sec2.querySelector('.cap');
+  if (!text) { if (el) el.remove(); return; }
   if (!el) {
     el = document.createElement('div');
     el.className = 'cap';
-    sec.appendChild(el);
+    sec2.appendChild(el);
   }
-  el.textContent = it.caption;
+  el.textContent = text;
 }
 
-function editCaption(){
+async function editCaption(){
   const it = (typeof currentItem === 'function') ? currentItem() : null;
   if (!it) return;
+  const cur = it.caption || (await capGet(it.id)) || '';
+  if (currentItem() !== it) return;
   modalOpen({
     title: 'كلام تحت الصورة',
-    bodyHtml: '<input id="capInput" class="field center" type="text" maxlength="120" placeholder="اكتب اسم أو أي كلام" value="' + esc(it.caption || '') + '">',
+    bodyHtml: '<input id="capInput" class="field center" type="text" maxlength="120" placeholder="اكتب اسم أو أي كلام" value="' + esc(cur) + '">',
     actions: [
       { label: 'احفظ', style: 'primary', onClick: () => saveCaption(it, true) },
       { label: 'امسح الكلام', style: 'soft', onClick: () => saveCaption(it, false) },
@@ -39,8 +63,9 @@ function editCaption(){
 async function saveCaption(it, keep){
   const input = document.getElementById('capInput');
   const text = keep && input ? input.value.trim() : '';
-  it.caption = text || null;
-  try { await dbPut('items', it); } catch (e) { toast('مش قادر أحفظ الكلام.'); }
+  const ok = await capPut(it.id, text || null);
+  if (!ok) { toast('مش قادر أحفظ الكلام.'); return; }
+  it.caption = text || null;      /* kept in memory for this session only */
   paintCaption();
   toast(text ? 'اتحفظ الكلام.' : 'اتمسح الكلام.');
 }
@@ -58,6 +83,22 @@ function buildCaptionButton(){
   else bar.appendChild(b);
 }
 
+/* captions written by the older builds live inside the photo record: copy them
+   into their own record once, and never write the photo record again */
+async function migrateCaptions(){
+  try {
+    const rows = await dbAll('items');
+    let n = 0;
+    for (const it of rows) {
+      if (!it || !it.id || !it.caption) continue;
+      const have = await metaGet('cap:' + it.id, null);
+      if (!have) { await metaSet('cap:' + it.id, it.caption); n++; }
+    }
+    if (n) console.log('captions moved: ' + n);
+  } catch (e) {}
+}
+setTimeout(migrateCaptions, 1800);
+
 /* keep the line under the photo whenever the viewer moves */
 const capOpen = window.openReels;
 window.openReels = function (list, startId) {
@@ -68,7 +109,7 @@ window.openReels = function (list, startId) {
 const capGo = window.viewerGoTo;
 window.viewerGoTo = function (i) {
   const r = capGo.apply(this, arguments);
-  setTimeout(paintCaption, 280);
+  setTimeout(paintCaption, 300);
   return r;
 };
 
