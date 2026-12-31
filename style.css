@@ -302,3 +302,25 @@ main{flex:1;padding:8px 20px 24px}
 .reels-bar .bar-meta{margin:0 auto;text-align:center;font-size:12px;line-height:1.5;opacity:.85;
   display:flex;flex-direction:column}
 .day-head{background:transparent}
+
+/* ---------- فيديو ذكريات ---------- */
+.mem{position:fixed;inset:0;z-index:75;background:var(--bg);overflow-y:auto;
+  padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+.mem-body{padding:8px 16px 24px}
+.mem-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:16px}
+.mem-cell{position:relative;aspect-ratio:1/1;overflow:hidden;border-radius:10px;cursor:pointer;
+  background:var(--surface-2)}
+.mem-cell img{width:100%;height:100%;object-fit:cover;display:block}
+.mem-cell.on{outline:3px solid var(--accent);outline-offset:-3px}
+.mem-tick{position:absolute;top:4px;left:4px;min-width:20px;height:20px;border-radius:99px;
+  background:var(--accent);color:#fff;font-size:12px;display:grid;place-items:center;padding:0 5px}
+.mem-cell.on .mem-tick{display:grid}
+.mem-cell:not(.on) .mem-tick{display:none}
+.mem-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.mem-label{font-size:13px;color:var(--muted)}
+.mem-chips{display:flex;gap:8px;flex-wrap:wrap}
+.mem-chip{border:1px solid var(--hairline);background:var(--surface-2);color:var(--ink);
+  border-radius:99px;padding:7px 14px;font-family:inherit;font-size:13px;cursor:pointer}
+.mem-chip.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.mem-result{margin-top:14px}
+.mem-result video{width:100%;max-height:60dvh;border-radius:16px;background:#000;display:block;margin-bottom:10px}
