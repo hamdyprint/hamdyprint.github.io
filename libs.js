@@ -245,6 +245,7 @@ function exifGpsFromJpeg(buffer){
    files are re-encoded, and then at 4096px / 92% which is visually identical. */
 const MAX_EDGE = 4096;
 const THUMB_EDGE = 420;
+const DISPLAY_EDGE = 1280;   /* the copy the viewer shows: plenty for a phone screen */
 const JPEG_Q = 0.92;
 const KEEP_ORIGINAL_MAX_EDGE = 4096;
 const KEEP_ORIGINAL_MAX_BYTES = 15 * 1024 * 1024;
@@ -303,8 +304,13 @@ async function canvasFromImage(img, tw, th){
   return c;
 }
 
+function withTimeout(p, ms, label){
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(label || 'timeout')), ms))]);
+}
+
 async function blobFromCanvas(canvas, q){
-  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', q));
+  /* the phone can sit on an encode for ever; a photo must never hold the queue */
+  const blob = await withTimeout(new Promise(r => canvas.toBlob(r, 'image/jpeg', q)), 9000, 'encode-timeout');
   freeCanvas(canvas);
   if (!blob) throw new Error('canvas-encode-failed');
   return blob;
@@ -336,7 +342,16 @@ async function compressImage(file){
     const tw = Math.max(1, Math.round(w0 * tScale)), th = Math.max(1, Math.round(h0 * tScale));
     const thumb = await blobFromCanvas(await canvasFromImage(img, tw, th), 0.7);
 
-    return { blob, thumb, w, h, origW: w0, origH: h0, keptOriginal: kept };
+    /* the viewer's copy is made here, from the picture we already decoded: one
+       decode per photo instead of two, and small enough to open instantly */
+    const dScale = Math.min(1, DISPLAY_EDGE / Math.max(w0, h0));
+    let display = null;
+    if (dScale <= 0.94) {
+      const dw = Math.max(1, Math.round(w0 * dScale)), dh = Math.max(1, Math.round(h0 * dScale));
+      display = await blobFromCanvas(await canvasFromImage(img, dw, dh), 0.72);
+    }
+
+    return { blob, thumb, display, w, h, origW: w0, origH: h0, keptOriginal: kept };
   } finally {
     try { img.src = ''; } catch (e) {}
   }

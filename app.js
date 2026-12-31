@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 90;
+const APP_VERSION = 91;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -606,7 +606,7 @@ async function videoPoster(file){
 const displayBusy = new Set();
 async function decodeForDisplay(blob){
   if (typeof createImageBitmap === 'function') {
-    try { return await createImageBitmap(blob); } catch (e) {}
+    try { return await withTimeout(createImageBitmap(blob), 8000, 'bitmap-timeout'); } catch (e) {}
   }
   const url = URL.createObjectURL(blob);
   try {
@@ -648,7 +648,7 @@ async function buildDisplaysInBackground(){
       const next = state.items.find(it => it && it.kind === 'photo' && it.display === undefined && it.blob && !it.noThumb);
       if (!next) break;
       try { await ensureDisplay(next); } catch (e) {}
-      await new Promise(r => setTimeout(r, 900));
+      await new Promise(r => setTimeout(r, 0));
     }
   } finally { displayRunner = false; }
 }
@@ -784,9 +784,11 @@ async function addOnePhoto(f, hash){
   const gps = exifGpsFromJpeg(head);
   const takenAt = exifTs || f.lastModified || Date.now();
   const c = await compressImage(f);
-  const display = c.noDecode ? null : await makeDisplay(c.blob);
+  /* compressImage now hands back the viewer's copy too: no second decode */
+  let display = c.noDecode ? null : (c.display || null);
+  if (!c.noDecode && display === undefined) display = null;
   const newId = uid();
-  await dbPut('items', {
+  const rec = {
     id: newId, kind: 'photo', takenAt,
     dateSource: exifTs ? 'exif' : 'file',
     lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
@@ -795,7 +797,8 @@ async function addOnePhoto(f, hash){
     origSize: f.size, size: c.blob.size, mime: f.type || '',
     hash: hash || null, noThumb: !!c.noDecode,
     createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
-  });
+  };
+  await dbPut('items', rec);
   const carry = (window.__carryCaps || []).find(x =>
     (hash && x.hash === hash) ||
     (x.name && x.size && x.name === (f.name || '') && x.size === f.size)
@@ -804,6 +807,18 @@ async function addOnePhoto(f, hash){
     try { await metaSet('cap:' + newId, carry.text); } catch (e) {}
     window.__carryCaps = (window.__carryCaps || []).filter(x => x !== carry);
   }
+  return rec;
+}
+
+/* a finished photo goes straight into the list he is looking at: no full re-read
+   of the album after every single photo */
+function insertItem(rec){
+  if (!rec || !rec.id) return;
+  rec.broken = !rec.blob || (rec.blob.size || 0) === 0;
+  const at = state.items.findIndex(x => x.id === rec.id);
+  if (at >= 0) state.items[at] = rec;
+  else state.items.push(rec);
+  state.items.sort((a, b) => (b.takenAt || 0) - (a.takenAt || 0));
 }
 
 /* ---------- adding files: store the bytes now, do the work afterwards ----------
@@ -915,13 +930,13 @@ async function processQueue(){
             await dropDeadTwin(hh, f);
             const curFolder = state.folderId || null;
             state.folderId = row.folderId || null;
-            try { await addOnePhoto(f, hh); } finally { state.folderId = curFolder; }
+            try { insertItem(await addOnePhoto(f, hh)); } finally { state.folderId = curFolder; }
             added++;
           }
         }
       } catch (e) { failed++; }
       try { await dbDel('queue', row.id); } catch (e) {}
-      try { await loadData(); renderAll(); await renderAbout(); } catch (e) {}
+      try { renderAll(); } catch (e) {}
       const left = await queueCount();
       updateQueueLine(left);
       await new Promise(r => setTimeout(r, 60));
@@ -933,6 +948,8 @@ async function processQueue(){
   try {
     await metaSet('lastImport', { at: Date.now(), kind: 'photo', total: added + dupes.length + failed, ok: added, quota: 0, image: failed, other: 0 });
   } catch (e) {}
+  /* one full refresh at the end, not after every photo */
+  try { await loadData(); renderAll(); } catch (e) {}
   try { buildDisplaysInBackground(); } catch (e) {}
   try { await renderAbout(); } catch (e) {}
   if (dupes.length) {
