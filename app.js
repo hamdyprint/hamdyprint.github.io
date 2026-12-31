@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 67;
+const APP_VERSION = 68;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -12,11 +12,16 @@ const state = {
   theme: 'light'
 };
 
-/* ---------- keep the app on the newest build, without anyone sending a link ---------- */
-let lastUpdateCheck = 0;
-async function checkForUpdate(force){
+/* ---------- update notice only ----------
+   This used to clear the caches and reload the page by itself. On a phone whose
+   browser still served the old file from its own cache, that became an endless
+   reload loop, which is what a "this page keeps crashing" error actually is.
+   It now changes nothing by itself: it only says that a newer copy exists, and
+   a normal close and reopen picks it up. */
+let lastUpdateCheck = 0, updateNote = '';
+async function checkForUpdate(){
   if (window.__importing) return;
-  if (!force && Date.now() - lastUpdateCheck < 60000) return;
+  if (Date.now() - lastUpdateCheck < 600000) return;
   lastUpdateCheck = Date.now();
   try {
     const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -24,14 +29,30 @@ async function checkForUpdate(force){
     const j = await r.json();
     const live = Number(j && j.v);
     if (!live || live <= APP_VERSION) return;
-    try {
-      const keys = await caches.keys();
-      await Promise.all(keys.filter(k => k.indexOf('our-album-hs') === 0 || k.indexOf('album-root') === 0).map(k => caches.delete(k)));
-    } catch (e) {}
-    try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) {}
-    location.replace('./index.html?u=' + live);
+    updateNote = 'فيه نسخة أحدث (' + live + '). اقفل التطبيق من تحت وافتحه تاني وهيظهر لوحده.';
+    try { await renderAbout(); } catch (e) {}
   } catch (e) {}
 }
+
+/* anything that breaks shows up on screen, in Arabic, instead of dying silently */
+function showProblem(what){
+  try {
+    const el = $('importLine');
+    if (!el) return;
+    const t = new Date();
+    const hh = ('0' + t.getHours()).slice(-2), mm = ('0' + t.getMinutes()).slice(-2);
+    el.textContent = 'حصلت مشكلة (' + hh + ':' + mm + '): ' + what + ' — لو اتكررت قوللي.';
+  } catch (e) {}
+}
+window.addEventListener('error', (e) => {
+  try { showProblem((e && e.message) ? e.message : 'خطأ غير معروف'); } catch (err) {}
+});
+window.addEventListener('unhandledrejection', (e) => {
+  try {
+    const r = e && e.reason;
+    showProblem(r && (r.message || r) ? String(r.message || r) : 'عملية اتقطعت');
+  } catch (err) {}
+});
 
 /* ---------- password helpers ---------- */
 async function sha(text){
@@ -121,14 +142,14 @@ async function unlockApp(){
   if (navigator.storage && navigator.storage.persist) {
     try { await navigator.storage.persist(); } catch (e) {}
   }
-  applyTheme(await metaGet('theme', 'light'));
-  await applyBackground();
-  await loadData();
-  renderAll();
+  try { applyTheme(await metaGet('theme', 'light')); } catch (e) {}
+  try { await applyBackground(); } catch (e) {}
+  try { await loadData(); } catch (e) { showProblem('البيانات مش اتقرت'); }
+  try { renderAll(); } catch (e) { showProblem('الشاشة مش اترسمت'); }
   setTimeout(reportInterruptedImport, 1200);
   setTimeout(reportLostPicker, 1600);
-  setTimeout(() => checkForUpdate(false), 2400);
-  setTimeout(() => { kickQueue(); }, 2500);
+  setTimeout(() => { try { checkForUpdate(); } catch (e) {} }, 3000);
+  setTimeout(() => { try { kickQueue(); } catch (e) {} }, 2500);
   window.addEventListener('scroll', scheduleGridPaint, { passive: true });
   window.addEventListener('resize', () => { if (vgrid) { layoutGrid(); paintGrid(); } });
   try { await renderAbout(); } catch (e) {}
@@ -148,13 +169,14 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); }
   else if (!state.locked && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) { lockApp(); }
-  else if (!document.hidden) { checkForUpdate(false); }
+  else if (!document.hidden) { checkForUpdate(); }
 });
 
 /* ---------- data ---------- */
 async function loadData(){
-  const items = await dbAll('items');
-  items.sort((a, b) => b.takenAt - a.takenAt);
+  const rows = await dbAll('items');
+  const items = (rows || []).filter(it => it && it.id && it.kind);
+  items.sort((a, b) => (b.takenAt || 0) - (a.takenAt || 0));
   state.items = items;
   try { state.folders = (await dbAll('albums')).filter(f => f && f.createdAt).sort((a, b) => a.createdAt - b.createdAt); }
   catch (e) { state.folders = []; }
@@ -303,6 +325,16 @@ function scheduleGridPaint(){
 }
 
 function makeCell(it, list){
+  try {
+    return buildCell(it, list);
+  } catch (e) {
+    const empty = document.createElement('div');
+    empty.className = 'cell';
+    return empty;
+  }
+}
+
+function buildCell(it, list){
   const cell = document.createElement('div');
   cell.className = 'cell';
   const img = document.createElement('img');
@@ -361,7 +393,7 @@ async function renderAbout(){
       (failed ? '، وفشل ' + failed + ' (مساحة ' + (last.quota || 0) + ' · قراءة ' + (last.image || 0) + ' · غيرها ' + (last.other || 0) + ')' : ' كله تمام') + '.';
   }
   const a = $('lastImportLine');
-  if (a) a.textContent = text;
+  if (a) a.textContent = text + (updateNote ? ' ' + updateNote : '');
   const b = $('importLine');
   if (b) b.textContent = (last && last.total) ? text : '';
 }
@@ -580,6 +612,8 @@ async function ensureDisplay(it){
     const d = await makeDisplay(it.blob);
     it.display = d || null;
     try { await dbPut('items', it); } catch (e) {}
+  } catch (e) {
+    it.display = null;
   } finally { displayBusy.delete(it.id); }
 }
 
