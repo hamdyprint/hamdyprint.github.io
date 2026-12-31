@@ -351,3 +351,28 @@ body.selecting .toolbar{opacity:.45}
   font-size:19px;line-height:1.8;letter-spacing:.2px;font-weight:400;
   color:#fff8f0;text-shadow:0 2px 16px rgba(0,0,0,.85),0 1px 3px rgba(0,0,0,.55)}
 #capInput{font-family:"Geeza Pro","Al Bayan","Noto Naskh Arabic","Times New Roman",serif;font-size:17px}
+
+/* ---------- كلمة «تكرار» جنب «تحديد» ---------- */
+.sel-row{display:flex;justify-content:flex-end;align-items:baseline;gap:16px;margin:0 2px 4px}
+.sel-row .sel-link{margin:0;display:inline-block}
+
+/* ---------- شاشة الصور المتكررة ---------- */
+.dup{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.dup-sum{font-size:12.5px;color:var(--muted);margin:2px 2px 14px;line-height:1.7}
+.dup-group{margin-bottom:14px}
+.dup-tile{cursor:pointer}
+.dup-tile.is-keep{cursor:default}
+.dup-badge{position:absolute;top:8px;right:8px;padding:3px 8px;border-radius:99px;
+  font-size:11px;color:var(--muted);background:rgba(20,14,12,.55);backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px)}
+.dup-badge.orig{color:#fff;background:color-mix(in srgb,var(--accent) 80%, transparent)}
+.dup-tick{position:absolute;bottom:8px;right:8px;width:24px;height:24px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;font-size:13px;line-height:1;
+  border:1.5px solid rgba(255,255,255,.85);color:#fff;background:rgba(20,14,12,.35)}
+.dup-tile.is-pick .dup-tick{background:var(--accent);border-color:var(--accent)}
+.dup-tile.is-pick img{outline:2.5px solid var(--accent);outline-offset:-2.5px}
+.dup-tile.is-keep img{opacity:.9}
+.dup-foot{position:fixed;left:0;right:0;bottom:0;z-index:71;display:flex;flex-direction:column;gap:8px;
+  padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(to top,var(--bg) 70%,transparent)}
+.dup-foot .btn{width:100%}
+.dup-foot .btn:disabled{opacity:.45}

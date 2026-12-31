@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 85;
+const APP_VERSION = 86;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -160,6 +160,7 @@ async function unlockApp(){
 function lockApp(){
   state.locked = true;
   $('reelsView').classList.add('hidden');
+  const dv = $('dupView'); if (dv) dv.classList.add('hidden');
   closeSheet(); closeModal();
   $('passInput').value = '';
   initLock();

@@ -108,8 +108,10 @@
         <button id="reelsBtn" class="btn outline"><svg class="bi"><use href="#i-play"/></svg>ريلز</button>
         <button id="newFolderBtn" class="btn outline"><svg class="bi"><use href="#i-folder"/></svg>فولدر</button>
       </div>
-      <button id="dupChip" class="backup-chip warn hidden"></button>
-      <button id="selectBtn" class="sel-link">تحديد</button>
+      <div class="sel-row">
+        <button id="selectBtn" class="sel-link">تحديد</button>
+        <button id="dupWord" class="sel-link">تكرار</button>
+      </div>
       <div id="countLine" class="count-line"></div>
       <p class="note" id="importLine" style="margin:6px 2px 0"></p>
       <button id="backupChip" class="backup-chip hidden"></button>
@@ -197,10 +199,14 @@
   <header class="topbar">
     <div class="topbar-row">
       <button id="dupClose" class="icon-btn" aria-label="رجوع"><svg><use href="#i-close"/></svg></button>
-      <span class="app-name">صور مكررة</span>
+      <span class="app-name">الصور المتكررة</span>
     </div>
   </header>
   <div id="dupBody" class="dup-body"></div>
+  <div class="dup-foot">
+    <button id="dupDelSel" class="btn danger wide">حذف المحدد</button>
+    <button id="dupDelAll" class="btn quiet wide">حذف كل المتكرر</button>
+  </div>
 </section>
 
 <section id="reelsView" class="screen reels hidden">
@@ -245,11 +251,12 @@
 <a id="downloadLink" class="hidden"></a>
 
 <script src="libs.js?v=60"></script>
-<script src="app.js?v=85"></script>
-<script src="app2.js?v=60"></script>
+<script src="app.js?v=86"></script>
+<script src="app2.js?v=86"></script>
 <script src="gal.js?v=82"></script>
 <script src="memories.js?v=76"></script>
 <script src="select.js?v=76"></script>
 <script src="caption.js?v=84"></script>
+<script src="dup.js?v=86"></script>
 </body>
 </html>

@@ -1067,7 +1067,7 @@ function wire(){
   $('deleteAllBtn').onclick = deleteAll;
 
   $('backupChip').onclick = () => { state.tab = 'backup'; renderTabs(); renderBackupLine(); };
-  $('dupChip').onclick = openDupView;
+  const _dupChip = $('dupChip'); if (_dupChip) _dupChip.onclick = openDupView;
   $('checkBrokenBtn').onclick = checkBroken;
   $('dupClose').onclick = () => $('dupView').classList.add('hidden');
   $('sheet').onclick = (e) => { if (e.target.id === 'sheet') closeSheet(); };
