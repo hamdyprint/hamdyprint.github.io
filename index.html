@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>الألبوم</title>
 <meta name="theme-color" content="#fff1e8">
-<link rel="manifest" href="manifest.webmanifest?v=68">
+<link rel="manifest" href="manifest.webmanifest?v=72">
 <link rel="apple-touch-icon" href="/our-album-hs/icons/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -23,7 +23,7 @@
 <meta name="twitter:title" content="الألبوم — أجمل ذكريات العمر">
 <meta name="twitter:description" content="ألبومنا الخاص، الصور والفيديوهات على الموبايل بس.">
 <meta name="twitter:image" content="https://hamdyprint.github.io/our-album-hs/icons/icon-512.png">
-<link rel="stylesheet" href="style.css?v=68">
+<link rel="stylesheet" href="style.css?v=72">
 </head>
 <body class="theme-light">
 <div id="bgLayer" class="bg-layer hidden" aria-hidden="true"></div>
@@ -204,6 +204,12 @@
 
 <section id="reelsView" class="screen reels hidden">
   <button id="reelsClose" class="reels-close" aria-label="قفل"><svg><use href="#i-close"/></svg></button>
+  <div id="reelsBar" class="reels-bar">
+    <button class="bar-btn bar-share" aria-label="مشاركة"><svg viewBox="0 0 24 24"><path d="M12 15.6V4.4M8.2 8.1L12 4.3l3.8 3.8"/><path d="M6.4 12.6H5.2A1.6 1.6 0 0 0 3.6 14.2v4.2a1.6 1.6 0 0 0 1.6 1.6h13.6a1.6 1.6 0 0 0 1.6-1.6v-4.2a1.6 1.6 0 0 0-1.6-1.6h-1.2"/></svg></button>
+    <button class="bar-btn bar-delete" aria-label="حذف"><svg viewBox="0 0 24 24"><path d="M5.4 6.8h13.2M9.6 6.8V4.9h4.8v1.9M7.2 6.8l.9 12.1a1.6 1.6 0 0 0 1.6 1.5h4.6a1.6 1.6 0 0 0 1.6-1.5l.9-12.1"/><path d="M10.4 10.2v6.4M13.6 10.2v6.4"/></svg></button>
+    <div class="bar-meta"><span class="bar-count"></span><span class="bar-date"></span></div>
+    <button class="bar-btn bar-close" aria-label="قفل"><svg viewBox="0 0 24 24"><path d="M6.6 6.6l10.8 10.8M17.4 6.6L6.6 17.4"/></svg></button>
+  </div>
   <div id="reelsFeed" class="reels-feed"></div>
   <div id="reelsEdge" class="reels-edge" aria-hidden="true"></div>
   <div id="reelsEdgeR" class="reels-edge right" aria-hidden="true"></div>
@@ -240,5 +246,6 @@
 <script src="libs.js?v=60"></script>
 <script src="app.js?v=60"></script>
 <script src="app2.js?v=60"></script>
+<script src="gal.js?v=72"></script>
 </body>
 </html>
