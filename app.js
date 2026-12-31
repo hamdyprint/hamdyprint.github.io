@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 62;
+const APP_VERSION = 63;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -531,7 +531,7 @@ async function queueFiles(files, kind){
 
 let queueBusy = false;
 async function kickQueue(){
-  if (queueBusy) return;
+  if (queueBusy || state.locked) return;
   let n = 0;
   try { n = await queueCount(); } catch (e) { return; }
   if (n > 0) { updateQueueLine(n); processQueue(); }
