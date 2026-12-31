@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 64;
+const APP_VERSION = 65;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -129,6 +129,8 @@ async function unlockApp(){
   setTimeout(reportLostPicker, 1600);
   setTimeout(() => checkForUpdate(false), 2400);
   setTimeout(() => { kickQueue(); }, 2500);
+  window.addEventListener('scroll', scheduleGridPaint, { passive: true });
+  window.addEventListener('resize', () => { if (vgrid) { layoutGrid(); paintGrid(); } });
   try { await renderAbout(); } catch (e) {}
   setTimeout(maybeAutoBackup, 900);
 }
@@ -209,6 +211,11 @@ function itemLabel(n){
   return n + ' عنصر';
 }
 
+/* ---------- the grid: only the cells on screen exist ----------
+   A thousand photos must open as fast as sixty, so the page never builds a
+   thousand cells. It keeps a small pool and fills the ones in view. */
+let vgrid = null, vgridRaf = 0;
+
 function renderTimeline(){
   const wrap = $('timeline');
   const list = listForView();
@@ -223,19 +230,82 @@ function renderTimeline(){
     ? itemLabel(list.length)
     : [countLabel(photos, 'photo'), countLabel(videos, 'video')].filter(Boolean).join(' · ');
   line.classList.toggle('hidden', list.length === 0);
-  if (!list.length) return;
-  const grid = document.createElement('div');
-  grid.className = 'grid';
-  for (const it of list) grid.appendChild(cellFor(it, list));
-  wrap.appendChild(grid);
+  if (!list.length) { vgrid = null; return; }
+  const host = document.createElement('div');
+  host.className = 'vgrid-host';
+  wrap.appendChild(host);
+  vgrid = { list, host, cells: new Map(), cols: 3, cellW: 0, cellH: 0, gap: 3 };
+  layoutGrid();
+  paintGrid();
 }
 
-function cellFor(it, list){
+function layoutGrid(){
+  if (!vgrid) return;
+  const w = vgrid.host.clientWidth || window.innerWidth;
+  vgrid.cellW = Math.max(60, (w - vgrid.gap * (vgrid.cols - 1)) / vgrid.cols);
+  vgrid.cellH = vgrid.cellW;
+  const rows = Math.ceil(vgrid.list.length / vgrid.cols);
+  vgrid.host.style.height = Math.max(0, rows * vgrid.cellH + (rows - 1) * vgrid.gap) + 'px';
+  vgrid.host.style.position = 'relative';
+  vgrid.host.style.margin = '0 -20px';
+  for (const [i, cell] of vgrid.cells) placeCell(cell, i);
+}
+
+function placeCell(cell, i){
+  const col = i % vgrid.cols, row = Math.floor(i / vgrid.cols);
+  cell.style.position = 'absolute';
+  cell.style.top = (row * (vgrid.cellH + vgrid.gap)) + 'px';
+  cell.style.right = (col * (vgrid.cellW + vgrid.gap)) + 'px';
+  cell.style.width = vgrid.cellW + 'px';
+  cell.style.height = vgrid.cellH + 'px';
+}
+
+function paintGrid(){
+  if (!vgrid) return;
+  const top = vgrid.host.getBoundingClientRect().top + window.scrollY;
+  const vh = window.innerHeight;
+  const y0 = Math.max(0, window.scrollY - top);
+  const y1 = window.scrollY + vh - top;
+  const rowH = vgrid.cellH + vgrid.gap;
+  const firstRow = Math.max(0, Math.floor(y0 / rowH) - 2);
+  const lastRow = Math.ceil(y1 / rowH) + 2;
+  const from = firstRow * vgrid.cols;
+  const to = Math.min(vgrid.list.length - 1, lastRow * vgrid.cols + vgrid.cols - 1);
+
+  for (const [i, cell] of vgrid.cells) {
+    if (i < from || i > to) { releaseCell(cell); vgrid.cells.delete(i); cell.remove(); }
+  }
+  for (let i = from; i <= to; i++) {
+    let cell = vgrid.cells.get(i);
+    if (!cell) {
+      cell = makeCell(vgrid.list[i], vgrid.list);
+      placeCell(cell, i);
+      vgrid.host.appendChild(cell);
+      vgrid.cells.set(i, cell);
+    }
+  }
+}
+
+function releaseCell(cell){
+  const img = cell.querySelector('img');
+  if (img) {
+    const src = img.getAttribute('src');
+    if (src && src.indexOf('blob:') === 0) URL.revokeObjectURL(src);
+    img.removeAttribute('src');
+  }
+}
+
+function scheduleGridPaint(){
+  if (!vgrid || vgridRaf) return;
+  vgridRaf = requestAnimationFrame(() => { vgridRaf = 0; paintGrid(); });
+}
+
+function makeCell(it, list){
   const cell = document.createElement('div');
   cell.className = 'cell';
   const img = document.createElement('img');
-  img.loading = 'lazy';
   img.alt = '';
+  img.decoding = 'async';
   if (it.thumb) {
     img.src = URL.createObjectURL(it.thumb);
   } else if (it.kind === 'video' && it.poster) {

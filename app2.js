@@ -226,7 +226,6 @@ function openReels(list, startId){
       sec.appendChild(img);
     } else {
       const v = document.createElement('video');
-      v.src = URL.createObjectURL(it.blob);
       v.controls = true;
       v.playsInline = true;
       v.setAttribute('playsinline', '');
@@ -253,9 +252,18 @@ function fillViewer(){
   const n = secs.length;
   const lo = Math.max(0, reelIdx - 2), hi = Math.min(n - 1, reelIdx + 2);
   for (let i = 0; i < n; i++) {
+    const it = reelList[i];
+    const vid = secs[i].querySelector('video');
+    if (vid) {
+      if (i >= lo && i <= hi) { if (!vid.getAttribute('src') && it.blob) vid.src = URL.createObjectURL(it.blob); }
+      else if (i < lo - 2 || i > hi + 2) {
+        const cur = vid.getAttribute('src');
+        if (cur) { try { vid.pause(); } catch (e) {} vid.removeAttribute('src'); vid.load(); if (cur.indexOf('blob:') === 0) URL.revokeObjectURL(cur); }
+      }
+      continue;
+    }
     const img = secs[i].querySelector('img');
     if (!img) continue;
-    const it = reelList[i];
     if (i >= lo && i <= hi) {
       if (!img.getAttribute('src') && (it.display || it.blob)) {
         img.src = URL.createObjectURL(it.display || it.blob);
