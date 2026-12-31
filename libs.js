@@ -247,12 +247,22 @@ const JPEG_Q = 0.92;
 const KEEP_ORIGINAL_MAX_EDGE = 4096;
 const KEEP_ORIGINAL_MAX_BYTES = 15 * 1024 * 1024;
 
-function loadImage(file){
+/* decoding must never hang forever: if the phone will not read the photo, say so */
+function loadImage(file, timeoutMs){
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => { URL.revokeObjectURL(url); res(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image decode failed')); };
+    let done = false, timer = null;
+    const finish = (fn, val) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      fn(val);
+    };
+    timer = setTimeout(() => finish(rej, new Error('image decode timeout')), timeoutMs || 20000);
+    img.onload = () => finish(res, img);
+    img.onerror = () => finish(rej, new Error('image decode failed'));
     img.src = url;
   });
 }
@@ -299,7 +309,14 @@ async function blobFromCanvas(canvas, q){
 }
 
 async function compressImage(file){
-  const img = await loadImage(file);
+  let img;
+  try {
+    img = await loadImage(file, 20000);
+  } catch (e) {
+    /* the phone could not read it (HEIC and friends): keep the bytes exactly as they are,
+       so the photo is still in the album and the browser can show it itself */
+    return { blob: file, thumb: null, w: 0, h: 0, origW: 0, origH: 0, keptOriginal: true, noDecode: true };
+  }
   try {
     const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
     if (!w0 || !h0) throw new Error('image-decode-failed');

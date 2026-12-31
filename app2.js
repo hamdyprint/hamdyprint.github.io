@@ -957,8 +957,8 @@ function wire(){
     renderTimeline(); renderTabs();
   });
 
-  const markPicker = () => { try { sessionStorage.setItem('pickerAt', String(Date.now())); } catch (e) {} };
-  const clearPicker = () => { try { sessionStorage.removeItem('pickerAt'); } catch (e) {} };
+  const markPicker = () => { try { localStorage.setItem('pickerAt', String(Date.now())); } catch (e) {} };
+  const clearPicker = () => { try { localStorage.removeItem('pickerAt'); } catch (e) {} };
   $('importPhotoBtn').onclick = () => { markPicker(); $('photoInput').click(); };
   $('importVideoBtn').onclick = () => { markPicker(); $('videoInput').click(); };
   $('photoInput').onchange = (e) => { clearPicker(); const f = e.target.files; if (f && f.length) importPhotos(f); e.target.value = ''; };

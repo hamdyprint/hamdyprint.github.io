@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 57;
+const APP_VERSION = 58;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -128,6 +128,7 @@ async function unlockApp(){
   setTimeout(reportInterruptedImport, 1200);
   setTimeout(reportLostPicker, 1600);
   setTimeout(() => checkForUpdate(false), 2400);
+  try { await renderAbout(); } catch (e) {}
   setTimeout(maybeAutoBackup, 900);
 }
 
@@ -236,6 +237,9 @@ function cellFor(it, list){
     img.src = URL.createObjectURL(it.thumb);
   } else if (it.kind === 'video' && it.poster) {
     img.src = URL.createObjectURL(it.poster);
+  } else if (it.kind === 'photo' && it.blob) {
+    img.src = URL.createObjectURL(it.blob);
+    img.onerror = () => { img.removeAttribute('src'); img.style.background = 'linear-gradient(135deg,#4a2b3a,#2a1620)'; };
   } else {
     img.style.background = 'linear-gradient(135deg,#4a2b3a,#2a1620)';
   }
@@ -268,15 +272,23 @@ function cellFor(it, list){
 async function renderAbout(){
   const v = $('appVersionLine');
   if (v) v.textContent = 'الإصدار ' + APP_VERSION;
-  const l = $('lastImportLine');
-  if (!l) return;
   let last = null;
   try { last = await metaGet('lastImport', null); } catch (e) {}
-  if (!last || !last.total) { l.textContent = 'لسه محصلش إضافة من آخر مرة فتحت التطبيق.'; return; }
-  const word = last.kind === 'video' ? 'فيديو' : 'صورة';
-  const failed = (last.quota || 0) + (last.image || 0) + (last.other || 0);
-  l.textContent = 'آخر محاولة: ' + last.total + ' ' + word + '، اتضاف ' + (last.ok || 0) +
-    (failed ? '، وفشل ' + failed + ' (مساحة ' + (last.quota || 0) + ' · قراءة ' + (last.image || 0) + ' · غيرها ' + (last.other || 0) + ')' : ' كله تمام') + '.';
+  let text;
+  if (!last || !last.total) {
+    text = 'لسه محصلش إضافة من آخر مرة فتحت التطبيق.';
+  } else {
+    const word = last.kind === 'video' ? 'فيديو' : 'صورة';
+    const failed = (last.quota || 0) + (last.image || 0) + (last.other || 0);
+    const when = new Date(last.at || Date.now());
+    const hh = when.getHours(), mm = ('0' + when.getMinutes()).slice(-2);
+    text = 'آخر محاولة (' + hh + ':' + mm + '): ' + last.total + ' ' + word + '، اتضاف ' + (last.ok || 0) +
+      (failed ? '، وفشل ' + failed + ' (مساحة ' + (last.quota || 0) + ' · قراءة ' + (last.image || 0) + ' · غيرها ' + (last.other || 0) + ')' : ' كله تمام') + '.';
+  }
+  const a = $('lastImportLine');
+  if (a) a.textContent = text;
+  const b = $('importLine');
+  if (b) b.textContent = (last && last.total) ? text : '';
 }
 
 /* ---------- storage ---------- */
@@ -375,6 +387,7 @@ async function runImport(kind, list, doOne, extraNotes){
   hideProgress();
   try { await loadData(); renderAll(); } catch (e) {}
   if (ok) toast('تم ضيف ' + ok + ' ' + word + '.');
+  try { await renderAbout(); } catch (e) {}
   try {
     await metaSet('lastImport', { at: Date.now(), kind: kind, total: list.length, ok: ok, quota: reasons.quota, image: reasons.image, other: reasons.other });
   } catch (e) {}
@@ -399,9 +412,9 @@ async function reportInterruptedImport(){
 /* he went to pick photos, the phone closed the app, and the selection never arrived */
 async function reportLostPicker(){
   try {
-    const at = Number(sessionStorage.getItem('pickerAt') || 0);
+    const at = Number(localStorage.getItem('pickerAt') || 0);
     if (!at) return;
-    sessionStorage.removeItem('pickerAt');
+    localStorage.removeItem('pickerAt');
     if (Date.now() - at > 30 * 60 * 1000) return;
     modalInfo('يبدو إن التطبيق اتقفل وانت بتختار الصور، فالاختيار راح قبل ما يوصل. جرب تختار دفعة أصغر (١٠ إلى ٢٠) وارجع للتطبيق على طول.', 'الصور ماتضافتش');
   } catch (e) {}
@@ -433,7 +446,8 @@ async function importPhotos(files){
       lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
       blob: c.blob, thumb: c.thumb, w: c.w, h: c.h,
       origW: c.origW, origH: c.origH,
-      origSize: f.size, size: c.blob.size,
+      origSize: f.size, size: c.blob.size, mime: f.type || '',
+      noThumb: !!c.noDecode,
       createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
     });
   });
