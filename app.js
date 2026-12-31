@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 83;
+const APP_VERSION = 84;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -560,7 +560,11 @@ async function dropDeadTwin(hash){
   const dead = state.items.filter(it => it.broken && it.hash === hash);
   for (const it of dead) {
     /* the words he wrote stay with the picture when it comes back */
-    try { if (it.caption) (window.__carryCaps = window.__carryCaps || []).push({ hash: hash, text: it.caption }); } catch (e) {}
+    try {
+      const v = await metaGet('cap:' + it.id, undefined);
+      const t = (v === undefined) ? (it.caption || null) : (v || null);
+      if (t) (window.__carryCaps = window.__carryCaps || []).push({ hash: hash, text: t });
+    } catch (e) {}
     try { await dbDel('items', it.id); } catch (e) {}
   }
 }

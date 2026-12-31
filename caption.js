@@ -13,14 +13,28 @@ function capSection(){
   return secs[1] || null;
 }
 
-async function capGet(id){
-  if (!id) return null;
-  try { const v = await metaGet('cap:' + id, null); return v || null; } catch (e) { return null; }
+/* what the line under this photo is now:
+   known=false  -> this build never wrote one, fall back to the word kept inside
+                   the photo record by the older builds
+   known=true   -> this build owns it; '' means he cleared it, so it stays cleared */
+async function capState(id){
+  if (!id) return { known: false, text: null };
+  try {
+    const v = await metaGet('cap:' + id, undefined);
+    if (v === undefined) return { known: false, text: null };
+    return { known: true, text: (typeof v === 'string' && v) ? v : null };
+  } catch (e) { return { known: false, text: null }; }
+}
+
+async function capText(id, it){
+  const st = await capState(id);
+  if (st.known) return st.text;
+  return (it && it.caption) ? it.caption : null;
 }
 
 async function capPut(id, text){
   if (!id) return false;
-  try { await metaSet('cap:' + id, text || null); return true; } catch (e) { return false; }
+  try { await metaSet('cap:' + id, text || ''); return true; } catch (e) { return false; }
 }
 
 async function paintCaption(){
@@ -28,8 +42,7 @@ async function paintCaption(){
   if (!sec) return;
   const it = (typeof currentItem === 'function') ? currentItem() : null;
   if (!it) { const old = sec.querySelector('.cap'); if (old) old.remove(); return; }
-  let text = it.caption || null;
-  if (!text) text = await capGet(it.id);
+  const text = await capText(it.id, it);
   if (currentItem() !== it) return;            /* the viewer moved while we were reading */
   const sec2 = capSection();
   if (!sec2) return;
@@ -46,7 +59,7 @@ async function paintCaption(){
 async function editCaption(){
   const it = (typeof currentItem === 'function') ? currentItem() : null;
   if (!it) return;
-  const cur = it.caption || (await capGet(it.id)) || '';
+  const cur = (await capText(it.id, it)) || '';
   if (currentItem() !== it) return;
   modalOpen({
     title: 'كلام تحت الصورة',
@@ -63,9 +76,9 @@ async function editCaption(){
 async function saveCaption(it, keep){
   const input = document.getElementById('capInput');
   const text = keep && input ? input.value.trim() : '';
-  const ok = await capPut(it.id, text || null);
+  const ok = await capPut(it.id, text || '');
   if (!ok) { toast('مش قادر أحفظ الكلام.'); return; }
-  it.caption = text || null;      /* kept in memory for this session only */
+  it.caption = text || null;      /* memory only; the photo record is never written */
   paintCaption();
   toast(text ? 'اتحفظ الكلام.' : 'اتمسح الكلام.');
 }
@@ -91,8 +104,8 @@ async function migrateCaptions(){
     let n = 0;
     for (const it of rows) {
       if (!it || !it.id || !it.caption) continue;
-      const have = await metaGet('cap:' + it.id, null);
-      if (!have) { await metaSet('cap:' + it.id, it.caption); n++; }
+      const st = await capState(it.id);
+      if (!st.known) { await metaSet('cap:' + it.id, it.caption); n++; }
     }
     if (n) console.log('captions moved: ' + n);
   } catch (e) {}
