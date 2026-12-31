@@ -6,7 +6,7 @@
    only draws what is already in the album. */
 
 /* ---------- dates ---------- */
-const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const GAL_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
 function dayKey(ts){
   const d = new Date(ts || Date.now());
@@ -22,7 +22,7 @@ function dayLabel(ts){
   if (k === today) return 'اليوم';
   if (k === yest) return 'أمس';
   const sameYear = d.getFullYear() === now.getFullYear();
-  return d.getDate() + ' ' + AR_MONTHS[d.getMonth()] + (sameYear ? '' : ' ' + d.getFullYear());
+  return d.getDate() + ' ' + GAL_MONTHS[d.getMonth()] + (sameYear ? '' : ' ' + d.getFullYear());
 }
 
 /* ---------- the grid ---------- */
