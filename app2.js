@@ -504,51 +504,127 @@ async function renderBackupChip(){
   chip.textContent = 'آخر نسخة: ' + fullDate(last) + (stale ? ' · في حاجات جديدة مش في النسخة' : '');
 }
 
-async function runBackup(){
-  if (!state.items.length) return modalInfo('مفيش حاجة تتعملها نسخة لسه.');
-  showProgress('بجهز النسخة...');
-  try {
-    const entries = [];
-    const index = [];
-    const all = state.items.slice().sort((a, b) => a.takenAt - b.takenAt);
-    for (let i = 0; i < all.length; i++) {
-      const it = all[i];
-      updateProgress(i, all.length, 'بقرا ' + (i + 1) + ' من ' + all.length);
-      const bytes = new Uint8Array(await it.blob.arrayBuffer());
-      const d = new Date(it.takenAt);
-      const stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-      const ext = it.kind === 'video' ? ((it.mime || '').includes('mp4') ? 'mp4' : 'mov') : 'jpg';
-      const name = (it.kind === 'video' ? 'videos/' : 'photos/') + stamp + '_' + it.id.slice(-6) + '.' + ext;
-      entries.push({ name, data: bytes });
-      index.push({
-        id: it.id, kind: it.kind, takenAt: new Date(it.takenAt).toISOString(),
-        file: name,
-        width: it.w || null, height: it.h || null, bytes: bytes.length
-      });
-      if (i % 3 === 0) await new Promise(r => setTimeout(r, 0));
+/* how big one backup file may get before it is split into parts */
+let BACKUP_PART_BYTES = 700 * 1024 * 1024;
+
+function backupSizeOf(it){ return it.size || (it.blob && it.blob.size) || 0; }
+
+/* split the album into parts that each fit in one file, keeping the order */
+function backupParts(){
+  const all = state.items.slice().sort((a, b) => a.takenAt - b.takenAt);
+  const parts = [];
+  let cur = { items: [], bytes: 0 };
+  all.forEach(it => {
+    const size = backupSizeOf(it);
+    if (cur.items.length && cur.bytes + size > BACKUP_PART_BYTES) {
+      parts.push(cur);
+      cur = { items: [], bytes: 0 };
     }
-    const meta = {
-      app: 'الألبوم', version: 1, createdAt: new Date().toISOString(),
-      photos: index.filter(x => x.kind === 'photo').length,
-      videos: index.filter(x => x.kind === 'video').length,
-      items: index
-    };
-    entries.push({ name: 'data.json', data: new TextEncoder().encode(JSON.stringify(meta, null, 2)) });
-    updateProgress(all.length, all.length, 'بضغط الملف...');
-    const zip = await buildZip(entries);
-    const d = new Date();
-    const fname = 'album-' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '.zip';
-    hideProgress();
-    saveModal(zip, fname, 'نسخة الألبوم', async (how) => {
-      await metaSet('lastBackupAt', Date.now());
-      renderBackupLine();
-      renderBackupChip();
-      toast(how === 'shared' ? 'تم. الملف اتحفظ.' : 'تم. الملف نزل في التنزيلات.');
-    }, true);
+    cur.items.push(it);
+    cur.bytes += size;
+  });
+  if (cur.items.length) parts.push(cur);
+  return parts;
+}
+
+function partLabel(part){
+  const first = new Date(part.items[0].takenAt);
+  const last = new Date(part.items[part.items.length - 1].takenAt);
+  const f = first.getFullYear() + '/' + (first.getMonth() + 1);
+  const l = last.getFullYear() + '/' + (last.getMonth() + 1);
+  return f === l ? f : (f + ' - ' + l);
+}
+
+async function buildBackupPart(part, partIndex, partCount){
+  const entries = [];
+  const index = [];
+  for (let i = 0; i < part.items.length; i++) {
+    const it = part.items[i];
+    updateProgress(i, part.items.length, 'بقرا ' + (i + 1) + ' من ' + part.items.length);
+    const d = new Date(it.takenAt);
+    const stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const ext = it.kind === 'video' ? ((it.mime || '').includes('mp4') ? 'mp4' : 'mov') : 'jpg';
+    const name = (it.kind === 'video' ? 'videos/' : 'photos/') + stamp + '_' + it.id.slice(-6) + '.' + ext;
+    entries.push({ name, blob: it.blob });
+    index.push({
+      id: it.id, kind: it.kind, takenAt: new Date(it.takenAt).toISOString(),
+      file: name,
+      width: it.w || null, height: it.h || null, bytes: backupSizeOf(it)
+    });
+    if (i % 3 === 0) await new Promise(r => setTimeout(r, 0));
+  }
+  const meta = {
+    app: 'الألبوم', version: 1, createdAt: new Date().toISOString(),
+    part: partCount > 1 ? (partIndex + 1) : null,
+    parts: partCount > 1 ? partCount : null,
+    photos: index.filter(x => x.kind === 'photo').length,
+    videos: index.filter(x => x.kind === 'video').length,
+    items: index
+  };
+  entries.push({ name: 'data.json', blob: new Blob([JSON.stringify(meta, null, 2)], { type: 'application/json' }) });
+  updateProgress(part.items.length, part.items.length, 'بضغط الملف...');
+  return await buildZipFromBlobs(entries, (done, total) => updateProgress(done, total, 'بكتب ' + done + ' من ' + total));
+}
+
+function backupFileName(part, partIndex, partCount){
+  const d = new Date(part.items[part.items.length - 1].takenAt);
+  const base = 'album-' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  return base + (partCount > 1 ? '-part' + (partIndex + 1) : '') + '.zip';
+}
+
+async function buildAndSavePart(parts, i){
+  const part = parts[i];
+  showProgress('بجهز النسخة...');
+  let zip;
+  try {
+    zip = await buildBackupPart(part, i, parts.length);
   } catch (e) {
     hideProgress();
-    modalInfo('النسخة ماحصلتش: ' + (e && e.message ? e.message : 'خطأ غير متوقع') + '. جرّب تاني، ولو الفيديو كتير ممكن المساحة تكون قليلة.');
+    modalInfo('النسخة ماحصلتش: ' + (e && e.message ? e.message : 'خطأ غير متوقع') + '. جرّب تاني.');
+    return;
   }
+  hideProgress();
+  saveModal(zip, backupFileName(part, i, parts.length), 'نسخة الألبوم', async (how) => {
+    await metaSet('lastBackupAt', Date.now());
+    renderBackupLine();
+    renderBackupChip();
+    toast(how === 'shared' ? 'تم. الملف اتحفظ.' : 'تم. الملف نزل في التنزيلات.');
+    if (i + 1 < parts.length) {
+      modalOpen({
+        title: 'الجزء ' + (i + 1) + ' خلص',
+        bodyHtml: '<p class="tiny">فاضل ' + (parts.length - i - 1) + ' ملف كمان. دوس تنزّل اللي بعده.</p>',
+        actions: [
+          { label: 'نزّل الجزء اللي بعده', style: 'primary', onClick: () => buildAndSavePart(parts, i + 1) },
+          { label: 'كفاية دلوقتي', style: 'quiet' }
+        ]
+      });
+    }
+  }, true);
+}
+
+async function runBackup(){
+  if (!state.items.length) return modalInfo('مفيش حاجة تتعملها نسخة لسه.');
+  const parts = backupParts();
+  const total = parts.reduce((a, p) => a + p.bytes, 0);
+
+  if (parts.length <= 1) return buildAndSavePart(parts, 0);
+
+  /* too big for one file: say so plainly and hand him the parts */
+  const rows = parts.map((p, i) =>
+    '<p class="tiny">ملف ' + (i + 1) + ': ' + esc(partLabel(p)) + ' · ' + esc(bytesLabel(p.bytes)) + '</p>'
+  ).join('');
+  const actions = parts.map((p, i) => ({
+    label: 'نزّل ملف ' + (i + 1) + ' (' + bytesLabel(p.bytes) + ')',
+    style: i === 0 ? 'primary' : 'outline',
+    onClick: () => buildAndSavePart(parts, i)
+  }));
+  actions.push({ label: 'مش دلوقتي', style: 'quiet' });
+  modalOpen({
+    title: 'النسخة كبيرة على ملف واحد',
+    bodyHtml: '<p class="tiny">الألبوم حجمه ' + esc(bytesLabel(total)) + '، وده أكبر من ملف واحد. هيتقسم على ' +
+      parts.length + ' ملفات، كل ملف فيه فترة، وكل ملف لوحده ينفع.</p>' + rows,
+    actions
+  });
 }
 
 /* ---------- his own background photo ---------- */

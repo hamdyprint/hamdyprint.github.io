@@ -343,6 +343,81 @@ function crc32(bytes){
   return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
+/* ---------- ZIP (store only), built from blobs without loading them all ---------- */
+async function crc32OfBlob(blob){
+  const CH = 4 * 1024 * 1024;
+  let c = 0xFFFFFFFF;
+  for (let pos = 0; pos < blob.size; pos += CH) {
+    const buf = new Uint8Array(await blob.slice(pos, Math.min(pos + CH, blob.size)).arrayBuffer());
+    for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* entries: [{name, blob}] — each blob is read in slices, never all at once */
+async function buildZipFromBlobs(entries, onStep){
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  const enc = new TextEncoder();
+  const now = new Date();
+  const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF;
+  const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+
+  for (let k = 0; k < entries.length; k++) {
+    const e = entries[k];
+    const blob = e.blob;
+    const crc = await crc32OfBlob(blob);
+    const nameBytes = enc.encode(e.name);
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const dv = new DataView(lh.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0x0800, true);
+    dv.setUint16(8, 0, true);
+    dv.setUint16(10, dosTime, true);
+    dv.setUint16(12, dosDate, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, blob.size, true);
+    dv.setUint32(22, blob.size, true);
+    dv.setUint16(26, nameBytes.length, true);
+    dv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+    parts.push(lh, blob);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cdv = new DataView(ch.buffer);
+    cdv.setUint32(0, 0x02014b50, true);
+    cdv.setUint16(4, 20, true);
+    cdv.setUint16(6, 20, true);
+    cdv.setUint16(8, 0x0800, true);
+    cdv.setUint16(10, 0, true);
+    cdv.setUint16(12, dosTime, true);
+    cdv.setUint16(14, dosDate, true);
+    cdv.setUint32(16, crc, true);
+    cdv.setUint32(20, blob.size, true);
+    cdv.setUint32(24, blob.size, true);
+    cdv.setUint16(28, nameBytes.length, true);
+    cdv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    central.push(ch);
+
+    offset += lh.length + blob.size;
+    if (onStep) onStep(k + 1, entries.length);
+    await new Promise(r => setTimeout(r, 0));
+  }
+  const centralSize = central.reduce((a, c) => a + c.length, 0);
+  const end = new Uint8Array(22);
+  const edv = new DataView(end.buffer);
+  edv.setUint32(0, 0x06054b50, true);
+  edv.setUint16(8, entries.length, true);
+  edv.setUint16(10, entries.length, true);
+  edv.setUint32(12, centralSize, true);
+  edv.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+
 /* ---------- ZIP (store only) ---------- */
 async function buildZip(entries){
   // entries: [{name, data:Uint8Array}]
