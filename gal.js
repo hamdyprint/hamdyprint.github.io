@@ -63,14 +63,11 @@ function buildGalRows(){
   }
   const rows = [];
   let y = 0;
-  for (const g of groups) {
-    rows.push({ type: 'h', label: g.label, count: g.items.length, y: y, h: 38 });
-    y += 38;
-    for (let i = 0; i < g.items.length; i += vgal.cols) {
-      rows.push({ type: 'r', items: g.items.slice(i, i + vgal.cols), y: y, h: vgal.cellH });
-      y += vgal.cellH + vgal.gap;
-    }
-    y += 6;
+  const all = [];
+  for (const g of groups) for (const it of g.items) all.push(it);
+  for (let i = 0; i < all.length; i += vgal.cols) {
+    rows.push({ type: 'r', items: all.slice(i, i + vgal.cols), y: y, h: vgal.cellH });
+    y += vgal.cellH + vgal.gap;
   }
   vgal.rows = rows;
   vgal.totalH = Math.max(0, y);
@@ -138,12 +135,42 @@ function scheduleGalPaint(){
 window.addEventListener('scroll', scheduleGalPaint, { passive: true });
 window.addEventListener('resize', () => { if (vgal) { layoutGal(); paintGal(); } });
 
-/* ---------- the viewer: slide up, and a bottom bar like Photos ---------- */
-const galOpenReels = openReels;
+/* ---------- the viewer: three photos in the page, never the whole album ----------
+   The old viewer put every photo in one long strip; with a thousand photos that
+   strip was hundreds of thousands of pixels wide and the phone choked on it.
+   This one keeps the previous, the current and the next, and swaps them as he
+   moves, so the page is the same weight with ten photos or with ten thousand. */
+let galSlots = [];
 
 window.openReels = function (list, startId) {
   if (!list || !list.length) return;
-  galOpenReels(list, startId);
+  reelList = list;
+  reelIdx = Math.max(0, list.findIndex(x => x.id === startId));
+  const feed = $('reelsFeed');
+  feed.innerHTML = '';
+  galSlots = [];
+  for (let s = 0; s < 3; s++) {
+    const sec = document.createElement('section');
+    sec.className = 'reel';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.onerror = () => {
+      img.style.background = 'linear-gradient(135deg,#2a1a22,#16100f)';
+      img.removeAttribute('src');
+      try { markMissing(sec, reelList[reelIdx]); } catch (e) {}
+    };
+    sec.appendChild(img);
+    feed.appendChild(sec);
+    galSlots.push({ sec: sec, img: img, id: null });
+  }
+  vDrag = 0; hDrag = 0; vScale = 1; zoomed = false; zoomScale = 1; panX = 0; panY = 0; lastTapAt = 0;
+  feed.style.opacity = '1';
+  $('reelsView').classList.remove('hidden');
+  paintSlots();
+  feed.style.transition = 'none';
+  paintViewer(false);
+  bindViewer();
   const view = $('reelsView');
   view.style.transition = 'none';
   view.style.transform = 'translateY(100%)';
@@ -152,6 +179,76 @@ window.openReels = function (list, startId) {
     view.style.transform = 'translateY(0)';
   });
   paintBar();
+};
+
+/* slot 0 is the one before, slot 1 the one he is looking at, slot 2 the next */
+function paintSlots(){
+  for (let s = 0; s < galSlots.length; s++) {
+    const it = reelList[reelIdx + (s - 1)];
+    const slot = galSlots[s];
+    if (!it) {
+      slot.img.removeAttribute('src');
+      slot.img.style.visibility = 'hidden';
+      slot.id = null;
+      continue;
+    }
+    slot.img.style.visibility = '';
+    slot.img.style.transform = 'none';
+    if (slot.id === it.id) continue;
+    slot.id = it.id;
+    const src = viewerSource(it);
+    if (src) {
+      slot.img.style.background = '';
+      slot.img.src = URL.createObjectURL(src);
+    } else {
+      slot.img.removeAttribute('src');
+      slot.img.style.background = 'linear-gradient(135deg,#2a1a22,#16100f)';
+      if (s === 1) markMissing(slot.sec, it);
+    }
+  }
+}
+
+window.currentPhoto = function () {
+  return galSlots[1] ? galSlots[1].img : null;
+};
+
+window.paintViewer = function (animate) {
+  const feed = $('reelsFeed');
+  feed.style.transition = animate ? 'transform .3s ' + VIEW_EASE : 'none';
+  feed.style.transform = 'translate3d(calc(-100vw + ' + hDrag + 'px), ' + vDrag + 'px, 0) scale(' + vScale + ')';
+};
+
+window.viewerGoTo = function (i) {
+  const n = reelList.length;
+  const next = Math.min(n - 1, Math.max(0, i));
+  if (next === reelIdx) { hDrag = 0; paintViewer(true); return; }
+  const feed = $('reelsFeed');
+  const out = next > reelIdx ? -200 : 0;
+  feed.style.transition = 'transform .2s ' + VIEW_EASE;
+  feed.style.transform = 'translate3d(calc(' + out + 'vw), 0, 0)';
+  setTimeout(() => {
+    reelIdx = next;
+    vDrag = 0; hDrag = 0; vScale = 1;
+    feed.style.transition = 'none';
+    paintSlots();
+    feed.style.transform = 'translate3d(calc(-100vw), 0, 0)';
+    paintBar();
+  }, 200);
+};
+
+window.viewerExitDown = function () {
+  const feed = $('reelsFeed');
+  const h = Math.max(window.innerHeight, 480);
+  feed.style.transition = 'transform .26s cubic-bezier(.32,.72,.32,1), opacity .26s ease';
+  feed.style.transform = 'translate3d(calc(-100vw), ' + h + 'px, 0) scale(.6)';
+  feed.style.opacity = '0';
+  setTimeout(() => {
+    closeReels();
+    vDrag = 0; hDrag = 0; vScale = 1;
+    feed.style.transition = 'none';
+    feed.style.opacity = '1';
+    paintViewer(false);
+  }, 270);
 };
 
 function currentItem(){

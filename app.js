@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 73;
+const APP_VERSION = 74;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -795,7 +795,7 @@ async function queueFiles(files, kind){
   }
 
   showProgress('بجهز ' + list.length + ' ' + word + '...');
-  let stored = 0, failed = 0;
+  let stored = 0, failed = 0, full = 0, lastErr = '';
   for (let i = 0; i < list.length; i++) {
     const f = list[i];
     try {
@@ -806,13 +806,22 @@ async function queueFiles(files, kind){
         blob: f, addedAt: Date.now() + i, tries: 0, folderId: state.folderId || null
       });
       stored++;
-    } catch (e) { failed++; }
-    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + (failed ? ' · ' + failed + ' مش اتخزن' : ''));
+    } catch (e) {
+      const name = (e && (e.name || e.message)) ? String(e.name || e.message) : 'unknown';
+      lastErr = name;
+      if (/quota|Quota|space/i.test(name)) full++; else failed++;
+    }
+    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + ((failed || full) ? ' · ' + (failed + full) + ' مش اتخزن' : ''));
     await new Promise(r => setTimeout(r, 0));
   }
   hideProgress();
   renderAll();
-  if (failed) toast(failed + ' ' + word + ' مش اتخزنوا.');
+  if (full || failed) {
+    const bits = [];
+    if (full) bits.push(full + ' ' + word + ' المساحة مش كفّت لهم');
+    if (failed) bits.push(failed + ' ' + word + ' التليفون رفض يخزنهم (' + lastErr + ')');
+    modalInfo('اتخزن ' + stored + ' من ' + list.length + '. ' + bits.join('، ') + '. اعمل نسخة احتياطية أو امسح حاجة فاضية، وبعدين ضيف الباقي.', 'الإضافة');
+  }
   if (stored) { toast('اتحفظ ' + stored + ' ' + word + '، جاري الإضافة...'); processQueue(); }
 }
 
