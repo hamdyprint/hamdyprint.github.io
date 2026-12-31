@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 59;
+const APP_VERSION = 60;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -517,67 +517,6 @@ async function addDuplicates(dupes){
   const res = await runImport('photo', files, (f) => addOnePhoto(f, hashOf.get(f)));
   if (res.notes.length) modalInfo(res.notes.join(' '), null, () => backupAfterImport(res.ok));
   else backupAfterImport(res.ok);
-}
-
-async function importPhotos(files){
-  const all = Array.from(files || []);
-  if (!all.length) return;
-  const list = all.filter(looksLikePhoto);
-  if (!list.length) {
-    modalInfo('الملفات اللي اخترتها مش صور. لو بتختار من الآيفون، اختار من تطبيق «صور» نفسه مش من «الملفات».', 'مش عارف أضيفها');
-    return;
-  }
-  const room = await storageRoom();
-  const incoming = list.reduce((s, f) => s + (f.size || 0), 0);
-  if (room && room.left != null && incoming > room.left) {
-    modalInfo('المساحة الفاضية على التليفون ' + bytesLabel(room.left) + '، والصور اللي اخترتها ' + bytesLabel(incoming) + '، فمش هتكفي كلها. اعمل نسخة احتياطية، وبعدين امسح شوية من الألبوم، أو ضيفهم على دفعات.', 'المساحة مش كفاية');
-    return;
-  }
-  await runImport('photo', list, async (f) => {
-    const head = await f.slice(0, 128 * 1024).arrayBuffer();
-    const exifTs = exifDateFromJpeg(head);
-    const gps = exifGpsFromJpeg(head);
-    const takenAt = exifTs || f.lastModified || Date.now();
-    const c = await compressImage(f);
-    await dbPut('items', {
-      id: uid(), kind: 'photo', takenAt,
-      dateSource: exifTs ? 'exif' : 'file',
-      lat: gps ? gps.lat : null, lon: gps ? gps.lon : null,
-      blob: c.blob, thumb: c.thumb, w: c.w, h: c.h,
-      origW: c.origW, origH: c.origH,
-      origSize: f.size, size: c.blob.size, mime: f.type || '',
-      noThumb: !!c.noDecode,
-      createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null
-    });
-  });
-}
-
-async function videoPoster(file){
-  return new Promise((res) => {
-    try {
-      const url = URL.createObjectURL(file);
-      const v = document.createElement('video');
-      v.preload = 'metadata';
-      v.muted = true;
-      v.playsInline = true;
-      v.src = url;
-      let finished = false;
-      const done = (val) => { if (finished) return; finished = true; URL.revokeObjectURL(url); res(val); };
-      v.onloadeddata = () => { try { v.currentTime = 0.1; } catch (e) { done(null); } };
-      v.onseeked = () => {
-        try {
-          const c = document.createElement('canvas');
-          const scale = Math.min(1, THUMB_EDGE / Math.max(v.videoWidth, v.videoHeight));
-          c.width = Math.max(1, Math.round(v.videoWidth * scale));
-          c.height = Math.max(1, Math.round(v.videoHeight * scale));
-          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-          c.toBlob(b => done(b), 'image/jpeg', 0.7);
-        } catch (e) { done(null); }
-      };
-      v.onerror = () => done(null);
-      setTimeout(() => done(null), 6000);
-    } catch (e) { res(null); }
-  });
 }
 
 async function importVideos(files){
