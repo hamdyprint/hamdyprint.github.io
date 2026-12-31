@@ -314,21 +314,22 @@ function importNotes(word, reasons, room){
 async function runImport(kind, list, doOne, extraNotes){
   const word = kind === 'video' ? 'فيديو' : 'صورة';
   showProgress(kind === 'video' ? 'بضيف الفيديوهات...' : 'بضيف الصور...');
-  await metaSet('importState', { kind: kind, total: list.length, done: 0, ok: 0, at: Date.now() });
+  /* the little bookmark is never allowed to break an import */
+  const mark = async (v) => { try { await metaSet('importState', v); } catch (e) {} };
+  await mark({ kind: kind, total: list.length, done: 0, ok: 0, at: Date.now() });
   let ok = 0;
   const reasons = { quota: 0, image: 0, other: 0 };
   for (let i = 0; i < list.length; i++) {
     try { await doOne(list[i]); ok++; }
     catch (e) { reasons[importErrorKind(e)] = (reasons[importErrorKind(e)] || 0) + 1; }
-    await metaSet('importState', { kind: kind, total: list.length, done: i + 1, ok: ok, at: Date.now() });
+    await mark({ kind: kind, total: list.length, done: i + 1, ok: ok, at: Date.now() });
     const bad = reasons.quota + reasons.image + reasons.other;
     updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + (bad ? ' · ' + bad + ' مش اتضاف' : ''));
     await new Promise(r => setTimeout(r, 0));   /* let the phone breathe between files */
   }
-  await metaSet('importState', null);
+  await mark(null);
   hideProgress();
-  await loadData();
-  renderAll();
+  try { await loadData(); renderAll(); } catch (e) {}
   if (ok) toast('تم ضيف ' + ok + ' ' + word + '.');
   const notes = importNotes(word, reasons, await storageRoom());
   if (extraNotes && extraNotes.length) notes.unshift(extraNotes.join(' '));
