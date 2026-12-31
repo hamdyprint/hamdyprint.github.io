@@ -1,4 +1,5 @@
 /* ================= app ================= */
+const APP_VERSION = 57;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -10,6 +11,27 @@ const state = {
   locked: true,
   theme: 'light'
 };
+
+/* ---------- keep the app on the newest build, without anyone sending a link ---------- */
+let lastUpdateCheck = 0;
+async function checkForUpdate(force){
+  if (window.__importing) return;
+  if (!force && Date.now() - lastUpdateCheck < 60000) return;
+  lastUpdateCheck = Date.now();
+  try {
+    const r = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    const live = Number(j && j.v);
+    if (!live || live <= APP_VERSION) return;
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(k => k.indexOf('our-album-hs') === 0 || k.indexOf('album-root') === 0).map(k => caches.delete(k)));
+    } catch (e) {}
+    try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) {}
+    location.replace('./index.html?u=' + live);
+  } catch (e) {}
+}
 
 /* ---------- password helpers ---------- */
 async function sha(text){
@@ -104,6 +126,8 @@ async function unlockApp(){
   await loadData();
   renderAll();
   setTimeout(reportInterruptedImport, 1200);
+  setTimeout(reportLostPicker, 1600);
+  setTimeout(() => checkForUpdate(false), 2400);
   setTimeout(maybeAutoBackup, 900);
 }
 
@@ -120,6 +144,7 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); }
   else if (!state.locked && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) { lockApp(); }
+  else if (!document.hidden) { checkForUpdate(false); }
 });
 
 /* ---------- data ---------- */
@@ -239,6 +264,21 @@ function cellFor(it, list){
   return cell;
 }
 
+/* ---------- about: which build he is on, and how the last import went ---------- */
+async function renderAbout(){
+  const v = $('appVersionLine');
+  if (v) v.textContent = 'الإصدار ' + APP_VERSION;
+  const l = $('lastImportLine');
+  if (!l) return;
+  let last = null;
+  try { last = await metaGet('lastImport', null); } catch (e) {}
+  if (!last || !last.total) { l.textContent = 'لسه محصلش إضافة من آخر مرة فتحت التطبيق.'; return; }
+  const word = last.kind === 'video' ? 'فيديو' : 'صورة';
+  const failed = (last.quota || 0) + (last.image || 0) + (last.other || 0);
+  l.textContent = 'آخر محاولة: ' + last.total + ' ' + word + '، اتضاف ' + (last.ok || 0) +
+    (failed ? '، وفشل ' + failed + ' (مساحة ' + (last.quota || 0) + ' · قراءة ' + (last.image || 0) + ' · غيرها ' + (last.other || 0) + ')' : ' كله تمام') + '.';
+}
+
 /* ---------- storage ---------- */
 async function renderStorage(){
   let line = '—', pct = 0, hint = '';
@@ -258,6 +298,7 @@ async function renderStorage(){
     line = 'مش قادر أقرا المساحة على المتصفح ده.';
   }
   if ($('storageLine')) $('storageLine').textContent = line;
+  await renderAbout();
   if ($('storageHint')) $('storageHint').textContent = hint;
   if ($('storageMeter')) $('storageMeter').style.width = pct + '%';
   const banner = $('storageBanner');
@@ -313,6 +354,7 @@ function importNotes(word, reasons, room){
    a note of where we got to in case the phone closes the app mid-way */
 async function runImport(kind, list, doOne, extraNotes){
   const word = kind === 'video' ? 'فيديو' : 'صورة';
+  window.__importing = true;
   showProgress(kind === 'video' ? 'بضيف الفيديوهات...' : 'بضيف الصور...');
   /* the little bookmark is never allowed to break an import */
   const mark = async (v) => { try { await metaSet('importState', v); } catch (e) {} };
@@ -322,15 +364,20 @@ async function runImport(kind, list, doOne, extraNotes){
   for (let i = 0; i < list.length; i++) {
     try { await doOne(list[i]); ok++; }
     catch (e) { reasons[importErrorKind(e)] = (reasons[importErrorKind(e)] || 0) + 1; }
-    await mark({ kind: kind, total: list.length, done: i + 1, ok: ok, at: Date.now() });
+      await mark({ kind: kind, total: list.length, done: i + 1, ok: ok, at: Date.now() });
     const bad = reasons.quota + reasons.image + reasons.other;
     updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + (bad ? ' · ' + bad + ' مش اتضاف' : ''));
-    await new Promise(r => setTimeout(r, 0));   /* let the phone breathe between files */
+    /* a real pause every few files, so a long batch cannot starve the phone */
+    await new Promise(r => setTimeout(r, ((i + 1) % 4 === 0) ? 120 : 0));
   }
   await mark(null);
+  window.__importing = false;
   hideProgress();
   try { await loadData(); renderAll(); } catch (e) {}
   if (ok) toast('تم ضيف ' + ok + ' ' + word + '.');
+  try {
+    await metaSet('lastImport', { at: Date.now(), kind: kind, total: list.length, ok: ok, quota: reasons.quota, image: reasons.image, other: reasons.other });
+  } catch (e) {}
   const notes = importNotes(word, reasons, await storageRoom());
   if (extraNotes && extraNotes.length) notes.unshift(extraNotes.join(' '));
   if (notes.length) modalInfo(notes.join(' '), null, () => backupAfterImport(ok));
@@ -346,6 +393,17 @@ async function reportInterruptedImport(){
     if ((st.done || 0) >= st.total) return;
     const word = st.kind === 'video' ? 'فيديو' : 'صورة';
     modalInfo('آخر مرة كنت بتضيف ' + st.total + ' ' + word + ' ووقف عند ' + (st.done || 0) + '، واتضاف منهم ' + (st.ok || 0) + '. التطبيق قفل في النص، غالبًا لأن التليفون كان مشغول. جرب ضيف الباقي على دفعات أصغر.', 'الإضافة اللي فاتت');
+  } catch (e) {}
+}
+
+/* he went to pick photos, the phone closed the app, and the selection never arrived */
+async function reportLostPicker(){
+  try {
+    const at = Number(sessionStorage.getItem('pickerAt') || 0);
+    if (!at) return;
+    sessionStorage.removeItem('pickerAt');
+    if (Date.now() - at > 30 * 60 * 1000) return;
+    modalInfo('يبدو إن التطبيق اتقفل وانت بتختار الصور، فالاختيار راح قبل ما يوصل. جرب تختار دفعة أصغر (١٠ إلى ٢٠) وارجع للتطبيق على طول.', 'الصور ماتضافتش');
   } catch (e) {}
 }
 

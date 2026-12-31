@@ -1,6 +1,6 @@
-const CACHE = 'album-root-v56';
-const CORE = ['./', './index.html', './style.css?v=56', './libs.js?v=56', './app.js?v=56', './app2.js?v=56',
-  './manifest.webmanifest?v=56', '/our-album-hs/icons/icon-180.png', '/our-album-hs/icons/icon-192.png', '/our-album-hs/icons/icon-512.png'];
+const CACHE = 'album-root-v57';
+const CORE = ['./', './index.html', './style.css?v=57', './libs.js?v=57', './app.js?v=57', './app2.js?v=57',
+  './manifest.webmanifest?v=57', '/our-album-hs/icons/icon-180.png', '/our-album-hs/icons/icon-192.png', '/our-album-hs/icons/icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
 });
@@ -11,6 +11,7 @@ const DOC = /^\/(index\.html)?$/;
 const ASSET = /^\/(style\.css|libs\.js|app\.js|app2\.js|sw\.js|manifest\.webmanifest)$/;
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  if (e.request.url.indexOf('/version.json') >= 0) return;   /* always live, never cached */
   const u = new URL(e.request.url);
   if (u.origin !== location.origin) return;
   /* this worker lives at the root of the account, so it must ignore the other apps */

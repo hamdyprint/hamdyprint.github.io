@@ -957,10 +957,12 @@ function wire(){
     renderTimeline(); renderTabs();
   });
 
-  $('importPhotoBtn').onclick = () => $('photoInput').click();
-  $('importVideoBtn').onclick = () => $('videoInput').click();
-  $('photoInput').onchange = (e) => { const f = e.target.files; if (f && f.length) importPhotos(f); e.target.value = ''; };
-  $('videoInput').onchange = (e) => { const f = e.target.files; if (f && f.length) importVideos(f); e.target.value = ''; };
+  const markPicker = () => { try { sessionStorage.setItem('pickerAt', String(Date.now())); } catch (e) {} };
+  const clearPicker = () => { try { sessionStorage.removeItem('pickerAt'); } catch (e) {} };
+  $('importPhotoBtn').onclick = () => { markPicker(); $('photoInput').click(); };
+  $('importVideoBtn').onclick = () => { markPicker(); $('videoInput').click(); };
+  $('photoInput').onchange = (e) => { clearPicker(); const f = e.target.files; if (f && f.length) importPhotos(f); e.target.value = ''; };
+  $('videoInput').onchange = (e) => { clearPicker(); const f = e.target.files; if (f && f.length) importVideos(f); e.target.value = ''; };
   $('reelsBtn').onclick = () => openReels(listForView(), null);
   $('newFolderBtn').onclick = newFolder;
 
