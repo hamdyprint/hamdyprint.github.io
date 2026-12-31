@@ -608,8 +608,13 @@ function bindViewer(){
     /* a tap, not a swipe: two taps in a row zoom */
     if (!cancelled && !pinchJustEnded && moved < TAP_MOVE && Date.now() - t0 < 400) {
       const now = Date.now();
-      if (now - lastTapAt < 320) { viewerZoom(!zoomed, lastX, lastY); lastTapAt = 0; }
-      else lastTapAt = now;
+      if (now - lastTapAt < 320) {
+        viewerZoom(!zoomed, lastX, lastY); lastTapAt = 0;
+        if (window.onViewerDoubleTap) window.onViewerDoubleTap();
+      } else {
+        lastTapAt = now;
+        if (window.onViewerTap) window.onViewerTap();
+      }
       vDrag = 0; hDrag = 0;
       if (!zoomed) paintViewer(true);
       return;
