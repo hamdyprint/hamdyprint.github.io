@@ -2,7 +2,7 @@
 
 /* ---------- IndexedDB ---------- */
 const DB_NAME = 'albumna';
-const DB_VER = 1;
+const DB_VER = 2;
 let _db = null;
 
 function openDB(){
@@ -18,6 +18,8 @@ function openDB(){
       }
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'k' });
       if (!db.objectStoreNames.contains('albums')) db.createObjectStore('albums', { keyPath: 'id' });
+      /* files waiting to be turned into album items: bytes only, no decoding yet */
+      if (!db.objectStoreNames.contains('queue')) db.createObjectStore('queue', { keyPath: 'id' });
     };
     req.onsuccess = () => { _db = req.result; res(_db); };
     req.onerror = () => rej(req.error);

@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 60;
+const APP_VERSION = 61;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -128,6 +128,7 @@ async function unlockApp(){
   setTimeout(reportInterruptedImport, 1200);
   setTimeout(reportLostPicker, 1600);
   setTimeout(() => checkForUpdate(false), 2400);
+  setTimeout(() => { queueCount().then(n => { if (n > 0) { updateQueueLine(n); processQueue(); } }); }, 2000);
   try { await renderAbout(); } catch (e) {}
   setTimeout(maybeAutoBackup, 900);
 }
@@ -441,6 +442,30 @@ function knownKeys(){
   return set;
 }
 
+async function videoPoster(file){
+  const url = URL.createObjectURL(file);
+  try {
+    const v = document.createElement('video');
+    v.preload = 'metadata'; v.muted = true; v.playsInline = true; v.src = url;
+    await new Promise((res, rej) => {
+      v.onloadeddata = res; v.onerror = () => rej(new Error('video'));
+      setTimeout(() => rej(new Error('video-timeout')), 8000);
+    });
+    try { v.currentTime = Math.min(1, (v.duration || 2) / 3); } catch (e) {}
+    await new Promise(res => { v.onseeked = res; setTimeout(res, 2500); });
+    const w = v.videoWidth || 720, h = v.videoHeight || 720;
+    const k = Math.min(1, 720 / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(2, Math.round(w * k)); c.height = Math.max(2, Math.round(h * k));
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+    c.width = c.height = 1;
+    return blob || null;
+  } catch (e) {
+    return null;
+  } finally { URL.revokeObjectURL(url); }
+}
+
 async function addOnePhoto(f, hash){
   const head = await f.slice(0, 128 * 1024).arrayBuffer();
   const exifTs = exifDateFromJpeg(head);
@@ -459,56 +484,130 @@ async function addOnePhoto(f, hash){
   });
 }
 
-async function importPhotos(files){
+/* ---------- adding files: store the bytes now, do the work afterwards ----------
+   Picking sixty photos used to be sixty decodes in a row, which is what killed the
+   phone. Now the pick only writes the raw bytes into a queue, and the album fills
+   up afterwards, one file at a time, resuming from where it stopped. */
+
+async function queueFiles(files, kind){
+  const word = kind === 'video' ? 'فيديو' : 'صورة';
   const all = Array.from(files || []);
   if (!all.length) return;
-  const list = all.filter(looksLikePhoto);
+  const wanted = kind === 'video' ? looksLikeVideo : looksLikePhoto;
+  const list = all.filter(wanted);
   if (!list.length) {
-    modalInfo('الملفات اللي اخترتها مش صور. لو بتختار من الآيفون، اختار من تطبيق «صور» نفسه مش من «الملفات».', 'مش عارف أضيفها');
+    modalInfo('الملفات اللي اخترتها مش ' + (kind === 'video' ? 'فيديوهات' : 'صور') + '. لو بتختار من الآيفون، اختار من تطبيق «صور» نفسه مش من «الملفات».', 'مش عارف أضيفها');
     return;
   }
   const room = await storageRoom();
-  const incoming = list.reduce((s, f) => s + (f.size || 0), 0);
+  const incoming = list.reduce((a, f) => a + (f.size || 0), 0);
   if (room && room.left != null && incoming > room.left) {
-    modalInfo('المساحة الفاضية على التليفون ' + bytesLabel(room.left) + '، والصور اللي اخترتها ' + bytesLabel(incoming) + '، فمش هتكفي كلها. اعمل نسخة احتياطية، وبعدين امسح شوية من الألبوم، أو ضيفهم على دفعات.', 'المساحة مش كفاية');
+    modalInfo('المساحة الفاضية على التليفون ' + bytesLabel(room.left) + '، والملفات اللي اخترتها ' + bytesLabel(incoming) + '، فمش هتكفي كلها. اعمل نسخة احتياطية، وبعدين امسح شوية من الألبوم، أو ضيفهم على دفعات.', 'المساحة مش كفاية');
     return;
   }
 
-  /* sort out what is new and what he already has, before anything is written */
-  showProgress('بفحص الصور...');
-  updateProgress(0, list.length, 'بفحص ' + list.length + ' صورة...');
-  const known = knownKeys(), seen = new Set();
-  const fresh = [], dupes = [];
+  showProgress('بجهز ' + list.length + ' ' + word + '...');
+  let stored = 0, failed = 0;
   for (let i = 0; i < list.length; i++) {
     const f = list[i];
-    const h = await fileHash(f);
-    const key = h || ('n:' + f.size + ':' + (f.name || ''));
-    if (known.has(key) || seen.has(key)) dupes.push({ file: f, hash: h });
-    else { seen.add(key); fresh.push({ file: f, hash: h }); }
-    if ((i + 1) % 10 === 0) updateProgress(i + 1, list.length, 'بفحص ' + (i + 1) + ' من ' + list.length + '...');
+    try {
+      if (kind === 'video' && f.size > MAX_VIDEO_BYTES) throw new Error('too-big');
+      await dbPut('queue', {
+        id: uid(), kind: kind, name: f.name || '', type: f.type || '',
+        lastModified: f.lastModified || Date.now(), size: f.size,
+        blob: f, addedAt: Date.now() + i, tries: 0, folderId: state.folderId || null
+      });
+      stored++;
+    } catch (e) { failed++; }
+    updateProgress(i + 1, list.length, (i + 1) + ' من ' + list.length + (failed ? ' · ' + failed + ' مش اتخزن' : ''));
+    await new Promise(r => setTimeout(r, 0));
   }
   hideProgress();
-
-  const hashOf = new Map(fresh.map(x => [x.file, x.hash]));
-  let res = { ok: 0, reasons: { quota: 0, image: 0, other: 0 }, notes: [] };
-  if (fresh.length) {
-    res = await runImport('photo', fresh.map(x => x.file), (f) => addOnePhoto(f, hashOf.get(f)));
-  } else {
-    try { await loadData(); renderAll(); await renderAbout(); } catch (e) {}
-  }
-
-  const notes = res.notes.slice();
-  if (dupes.length) {
-    notes.push(dupes.length + ' صورة من اللي اخترتهم موجودة عندك في الألبوم بالفعل، فمش هتضاف تاني.');
-  }
-  if (!notes.length) { backupAfterImport(res.ok); return; }
-  const actions = [];
-  if (dupes.length) {
-    actions.push({ label: 'ضيفهم برضه', style: 'soft', onClick: () => addDuplicates(dupes) });
-  }
-  actions.push({ label: 'تمام', style: 'primary', onClick: () => backupAfterImport(res.ok) });
-  modalOpen({ title: 'خلي بالك', bodyHtml: '<p class="tiny">' + esc(notes.join(' ')) + '</p>', actions: actions });
+  renderAll();
+  if (failed) toast(failed + ' ' + word + ' مش اتخزنوا.');
+  if (stored) { toast('اتحفظ ' + stored + ' ' + word + '، جاري الإضافة...'); processQueue(); }
 }
+
+let queueBusy = false;
+async function queueCount(){
+  try { return (await dbAll('queue')).length; } catch (e) { return 0; }
+}
+
+function updateQueueLine(left){
+  const el = $('importLine');
+  if (!el) return;
+  if (left > 0) el.textContent = 'فاضل ' + left + ' لسه بيتضافوا... سيب التطبيق مفتوح شوية.';
+}
+
+async function processQueue(){
+  if (queueBusy) return;
+  queueBusy = true;
+  window.__importing = true;
+  let added = 0, failed = 0;
+  const dupes = [];
+  try {
+    for (;;) {
+      let rows = [];
+      try { rows = await dbAll('queue'); } catch (e) { break; }
+      if (!rows.length) break;
+      rows.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0));
+      const row = rows[0];
+      const isVideo = row.kind === 'video';
+      try {
+        const f = new File([row.blob], row.name || (isVideo ? 'video' : 'photo'), { type: row.type || '', lastModified: row.lastModified || Date.now() });
+        if (isVideo) {
+          const poster = await videoPoster(f);
+          const shotAt = await videoCreatedAt(f);
+          await dbPut('items', {
+            id: uid(), kind: 'video', takenAt: shotAt || f.lastModified || Date.now(),
+            dateSource: shotAt ? 'meta' : 'file',
+            blob: f, poster, w: 0, h: 0, origSize: f.size, size: f.size, hash: null,
+            createdAt: Date.now(), name: f.name || '', folderId: row.folderId || null, mime: f.type
+          });
+          added++;
+        } else {
+          const hh = await fileHash(f);
+          if (hh && knownKeys().has(hh)) {
+            dupes.push({ file: f, hash: hh });
+          } else {
+            const curFolder = state.folderId || null;
+            state.folderId = row.folderId || null;
+            try { await addOnePhoto(f, hh); } finally { state.folderId = curFolder; }
+            added++;
+          }
+        }
+      } catch (e) { failed++; }
+      try { await dbDel('queue', row.id); } catch (e) {}
+      try { await loadData(); renderAll(); await renderAbout(); } catch (e) {}
+      const left = await queueCount();
+      updateQueueLine(left);
+      await new Promise(r => setTimeout(r, 60));
+    }
+  } finally {
+    queueBusy = false;
+    window.__importing = false;
+  }
+  try {
+    await metaSet('lastImport', { at: Date.now(), kind: 'photo', total: added + dupes.length + failed, ok: added, quota: 0, image: failed, other: 0 });
+  } catch (e) {}
+  try { await renderAbout(); } catch (e) {}
+  if (dupes.length) {
+    modalOpen({
+      title: 'خلي بالك',
+      bodyHtml: '<p class="tiny">' + esc(dupes.length + ' صورة من اللي اخترتهم موجودة عندك في الألبوم بالفعل، فمش هتضاف تاني.') + '</p>',
+      actions: [
+        { label: 'ضيفهم برضه', style: 'soft', onClick: () => addDuplicates(dupes) },
+        { label: 'تمام', style: 'primary', onClick: () => backupAfterImport(added) }
+      ]
+    });
+  } else if (failed) {
+    modalInfo(failed + ' ملف مش اتضاف. جرب تفتحهم في تطبيق الصور وتصدّرهم JPEG، أو ضيفهم واحد واحد.', null, () => backupAfterImport(added));
+  } else if (added) {
+    backupAfterImport(added);
+  }
+}
+
+async function importPhotos(files){ return queueFiles(files, 'photo'); }
 
 /* he said add them anyway */
 async function addDuplicates(dupes){
@@ -519,36 +618,4 @@ async function addDuplicates(dupes){
   else backupAfterImport(res.ok);
 }
 
-async function importVideos(files){
-  const all = Array.from(files || []);
-  if (!all.length) return;
-  const picked = all.filter(looksLikeVideo);
-  if (!picked.length) {
-    modalInfo('الملفات اللي اخترتها مش فيديوهات. لو بتختار من الآيفون، اختار من تطبيق «صور» نفسه.', 'مش عارف أضيفها');
-    return;
-  }
-  const list = picked.filter(f => f.size <= MAX_VIDEO_BYTES);
-  const tooBig = picked.length - list.length;
-  const extra = tooBig ? [tooBig + ' فيديو أكبر من ٥٠٠ ميجا ماتضافش. سيبهم في صور الموبايل، أو قسّمهم وأضفهم واحد واحد.'] : [];
-  if (!list.length) {
-    modalInfo(extra.join(' '), 'مش عارف أضيفها');
-    return;
-  }
-  const room = await storageRoom();
-  const incoming = list.reduce((s, f) => s + (f.size || 0), 0);
-  if (room && room.left != null && incoming > room.left) {
-    modalInfo('المساحة الفاضية على التليفون ' + bytesLabel(room.left) + '، والفيديوهات اللي اخترتها ' + bytesLabel(incoming) + '، فمش هتكفي. اعمل نسخة احتياطية، وبعدين امسح شوية من الألبوم، أو ضيفهم على دفعات.', 'المساحة مش كفاية');
-    return;
-  }
-  await runImport('video', list, async (f) => {
-    const poster = await videoPoster(f);
-    const shotAt = await videoCreatedAt(f);
-    await dbPut('items', {
-      id: uid(), kind: 'video', takenAt: shotAt || f.lastModified || Date.now(),
-      dateSource: shotAt ? 'meta' : 'file',
-      blob: f, poster, w: 0, h: 0,
-      origSize: f.size, size: f.size,
-      createdAt: Date.now(), name: f.name || '', folderId: state.folderId || null, mime: f.type
-    });
-  }, extra);
-}
+async function importVideos(files){ return queueFiles(files, 'video'); }

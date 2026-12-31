@@ -1,4 +1,4 @@
-const CACHE = 'album-root-v60';
+const CACHE = 'album-root-v61';
 const CORE = ['./', './index.html', './style.css?v=60', './libs.js?v=60', './app.js?v=60', './app2.js?v=60',
   './manifest.webmanifest?v=60', '/our-album-hs/icons/icon-180.png', '/our-album-hs/icons/icon-192.png', '/our-album-hs/icons/icon-512.png'];
 self.addEventListener('install', e => {
