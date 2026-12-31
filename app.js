@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 65;
+const APP_VERSION = 66;
 const $ = (id) => document.getElementById(id);
 
 const state = {
