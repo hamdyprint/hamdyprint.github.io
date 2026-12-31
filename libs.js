@@ -53,6 +53,15 @@ async function dbPut(store, val){
     tx.onerror = () => rej(tx.error);
   });
 }
+async function dbCount(store){
+  const db = await openDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readonly');
+    const r = tx.objectStore(store).count();
+    r.onsuccess = () => res(r.result || 0);
+    r.onerror = () => rej(r.error);
+  });
+}
 async function dbDel(store, key){
   const db = await openDB();
   return new Promise((res, rej) => {

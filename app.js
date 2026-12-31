@@ -1,5 +1,5 @@
 /* ================= app ================= */
-const APP_VERSION = 91;
+const APP_VERSION = 92;
 const $ = (id) => document.getElementById(id);
 
 const state = {
@@ -882,7 +882,7 @@ async function kickQueue(){
   if (n > 0) { updateQueueLine(n); processQueue(); }
 }
 async function queueCount(){
-  try { return (await dbAll('queue')).length; } catch (e) { return 0; }
+  try { return await dbCount('queue'); } catch (e) { return 0; }
 }
 
 function updateQueueLine(left){
@@ -898,12 +898,15 @@ async function processQueue(){
   let added = 0, failed = 0;
   const dupes = [];
   try {
-    for (;;) {
+    /* the waiting files are read ONCE. Reading the whole queue again before
+       every photo meant moving every waiting photo through memory again and
+       again — that is what made a batch crawl and sometimes stop. */
+    for (let pass = 0; pass < 20; pass++) {
       let rows = [];
       try { rows = await dbAll('queue'); } catch (e) { break; }
       if (!rows.length) break;
       rows.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0));
-      const row = rows[0];
+      for (const row of rows) {
       const isVideo = row.kind === 'video';
       if (!row.blob || (row.blob.size || 0) === 0) {
         failed++;
@@ -939,7 +942,8 @@ async function processQueue(){
       try { renderAll(); } catch (e) {}
       const left = await queueCount();
       updateQueueLine(left);
-      await new Promise(r => setTimeout(r, 60));
+      await new Promise(r => setTimeout(r, 0));
+      }
     }
   } finally {
     queueBusy = false;
