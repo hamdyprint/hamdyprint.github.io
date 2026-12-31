@@ -339,3 +339,8 @@ main{flex:1;padding:8px 20px 24px}
 .sel-btn.danger{color:#c0392b}
 .sel-btn.ghost{background:transparent}
 body.selecting #memoriesBtn,body.selecting #reelsBtn{opacity:.5}
+
+/* ---------- الكلام تحت الصورة ---------- */
+.reel .cap{position:absolute;left:0;right:0;bottom:calc(74px + env(safe-area-inset-bottom));
+  padding:0 22px;color:#fff;font-size:15px;line-height:1.6;text-align:center;
+  text-shadow:0 1px 10px rgba(0,0,0,.75);pointer-events:none}
